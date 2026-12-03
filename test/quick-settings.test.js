@@ -1,0 +1,28 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const code = fs.readFileSync(path.join(__dirname, "..", "core", "ui.js"), "utf8");
+
+test("the nav icon keeps its pressed look while the popup is open and loses it on every close path", () => {
+    const start = code.indexOf("function setNavIconPressed");
+    const sandbox = { UIClassNames: { MENU_ITEM_CLASS: "item", MENU_ITEM_HIGHLIGHTED_CLASS: "hl" } };
+    vm.createContext(sandbox);
+    vm.runInContext(code.slice(start, code.indexOf("\n}\n", start) + 3), sandbox);
+    const icon = { cls: "", setAttribute(k, v) { if (k == "class") this.cls = v; } };
+    sandbox.setNavIconPressed(icon, true);
+    assert.strictEqual(icon.cls, "item hl active menu-item-incognito");
+    sandbox.setNavIconPressed(icon, false);
+    assert.strictEqual(icon.cls, "item menu-item-incognito");
+    assert.doesNotThrow(() => sandbox.setNavIconPressed(null, true));
+
+    // open: pressed; every close path (icon click, outside click, Escape, More...) runs close(), which releases it
+    const popup = code.slice(code.indexOf("function openQuickSettings"), code.indexOf("async function generateSVGElement"));
+    assert.ok(/quickSettingsClose = close;\s*setNavIconPressed\(anchor, true\);/.test(popup));
+    assert.ok(/function close\(\)[^}]*setNavIconPressed\(anchor, false\);/s.test(popup));
+    assert.ok(/if \(quickSettingsClose\) \{ quickSettingsClose\(\); return; \}/.test(popup), "icon click closes");
+    assert.ok(/function outside\(e\)[^\n]*close\(\)/.test(popup) && /function onKeyUp\(e\)[^\n]*close\(\)/.test(popup));
+    assert.ok(/more\.addEventListener\("click", function\(\) \{ close\(\); openSettingsDialog\(\); \}\)/.test(popup));
+});

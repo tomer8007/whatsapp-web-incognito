@@ -1760,6 +1760,13 @@ function setOptionFromMenu(key, value)
 //
 var QUICK_SETTINGS_KEYS = ["readConfirmationsHook", "onlineUpdatesHook", "typingUpdatesHook", "saveDeletedMsgs"];
 var quickSettingsClose = null;
+
+// The icon keeps its pressed look (as WhatsApp's own nav items do) for as long as its popup is open
+function setNavIconPressed(icon, pressed)
+{
+    if (!icon) return;
+    icon.setAttribute("class", UIClassNames.MENU_ITEM_CLASS + (pressed ? " " + UIClassNames.MENU_ITEM_HIGHLIGHTED_CLASS + " active" : "") + " menu-item-incognito");
+}
 var quickSettingsClosedAt = 0;
 
 function openQuickSettings(anchor)
@@ -1821,6 +1828,7 @@ function openQuickSettings(anchor)
             closed = true;
             quickSettingsClose = null;
             quickSettingsClosedAt = Date.now();
+            setNavIconPressed(anchor, false);
             pop.remove();
             document.removeEventListener("mousedown", outside, true);
             window.removeEventListener("keydown", onKeyDown, true);
@@ -1833,6 +1841,7 @@ function openQuickSettings(anchor)
         window.addEventListener("keydown", onKeyDown, true);
         window.addEventListener("keyup", onKeyUp, true);
         quickSettingsClose = close;
+        setNavIconPressed(anchor, true);
 
         var rect = anchor.getBoundingClientRect();
         var placed = placePopover({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
