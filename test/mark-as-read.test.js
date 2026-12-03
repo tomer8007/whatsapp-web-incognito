@@ -41,3 +41,8 @@ test("Mark as read: a throwing sendSeen or a missing chat never breaks the handl
     await handler({ detail: JSON.stringify({ jid: "111@c.us", lastMessageIndex: "X", unreadCount: 1 }) });
     await drainTimers(sandbox);
 });
+
+test("the Mark as read confirmation closes without waiting for a CSS animation to end", () => {
+    const code = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "core", "ui.js"), "utf8");
+    assert.ok(/showClass: \{ popup: "", backdrop: "", icon: "" \},\s*hideClass: \{ popup: "", backdrop: "", icon: "" \}/.test(code));
+});
