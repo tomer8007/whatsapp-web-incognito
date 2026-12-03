@@ -69,7 +69,6 @@ var SETTINGS_CATEGORIES = [
         ] },
         { titleKey: "sec.revoke", items: [
             { type: "toggle", key: "deleteForEveryoneAnyTime", icon: "trash" },
-            { type: "note", textKey: "note.revokeWindow" },
         ] },
         { titleKey: "sec.notes", items: [ { type: "note", textKey: "note.messages" } ] },
       ] },

@@ -158,7 +158,6 @@ I18N_DICT["en"] = {
     "nav.title": "Incognito options",
     "note.hidetag": "Hidetag sends a message that mentions every member of the group without showing any @name, so everyone gets a notification. Use it only in groups you manage or where members agreed.",
     "note.messages": "Messages deleted while the WhatsApp Web tab is closed are restored when you open it again. Turn on the Vault to keep archives encrypted.",
-    "note.revokeWindow": "Warning: for old messages, recipients may still keep the message. WhatsApp or their devices can ignore a late delete.",
     "note.schedule": "Turn on \"Show Send later…\" above, then open a chat's menu in the chat list and choose \"Send blue ticks later…\" or \"Schedule message…\". Scheduled messages are stored unencrypted in this browser until sent.",
     "note.statusBulk": "In the status viewer there is a \"Download all\" button to save every status of one contact at once.",
     "note.toasts": "If any blur option is on, message content is hidden from notifications and only the chat name is shown.",

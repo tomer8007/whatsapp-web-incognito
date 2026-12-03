@@ -55,3 +55,11 @@ test("an options update applies its own value, even before injected_ui.js has me
     s.syncRevokeWindow(0, false);
     assert.strictEqual(constants.REVOKE_WINDOW, 216000);
 });
+
+test("the setting has no warning note (the delete-for-everyone limit lift works), only the toggle", () => {
+    const fs = require("node:fs"), path = require("node:path");
+    const dialog = fs.readFileSync(path.join(__dirname, "..", "core", "settings_dialog.js"), "utf8");
+    const strings = fs.readFileSync(path.join(__dirname, "..", "core", "i18n_strings.js"), "utf8");
+    assert.ok(/key: "deleteForEveryoneAnyTime"/.test(dialog));
+    assert.ok(!/note\.revokeWindow/.test(dialog + strings));
+});
