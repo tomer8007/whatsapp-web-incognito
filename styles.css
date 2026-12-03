@@ -15,9 +15,6 @@
   margin: auto;
 }
 
-/* the left-nav icon uses the same strong icon color as WhatsApp's header icons */
-.menu-item-incognito.menu-item-incognito, .menu-item-incognito svg { color: var(--WDS-content-default, var(--primary-strong, currentColor)); }
-
 .incognito-menu-tooltip
 {
     position: fixed;

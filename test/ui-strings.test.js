@@ -88,10 +88,11 @@ test("our CSS takes surface, text and icon colors from WhatsApp's theme variable
     }
 });
 
-test("header and nav icons use WhatsApp's own strong icon color, and the toasts use theme variables", () => {
+test("the header icon uses WhatsApp's strong icon color, the nav icon inherits its color, and the toasts use theme variables", () => {
     const css = read("styles.css");
     const header = css.slice(css.indexOf(".incognito-header-button\n{"), css.indexOf(".incognito-header-icon"));
     assert.ok(/color:\s*var\(--WDS-content-default/.test(header));
-    assert.ok(/\.menu-item-incognito[^{]*\{[^}]*var\(--WDS-content-default/.test(css));
+    // the left-nav icon takes WhatsApp's own nav icon color (inherited, like master); only the header icon sets a color
+    assert.ok(!/\.menu-item-incognito[^{]*\{[^}]*(?<![-\w])color:/.test(css.replace(/\/\*[\s\S]*?\*\//g, "")));
     assert.ok(/\.incognito-toast\s*\{[^}]*var\(--WDS-surface-default/.test(css));
 });
