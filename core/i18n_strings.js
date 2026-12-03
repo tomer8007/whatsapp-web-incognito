@@ -155,7 +155,7 @@ I18N_DICT["en"] = {
     "menu.ephemeral": "Saved disappearing messages",
     "menu.scheduleMessage": "Schedule message…",
     "menu.scheduleReceipt": "Send blue ticks later…",
-    "nav.title": "WAIncognito settings",
+    "nav.title": "Incognito options",
     "note.hidetag": "Hidetag sends a message that mentions every member of the group without showing any @name, so everyone gets a notification. Use it only in groups you manage or where members agreed.",
     "note.messages": "Messages deleted while the WhatsApp Web tab is closed are restored when you open it again. Turn on the Vault to keep archives encrypted.",
     "note.revokeWindow": "Warning: for old messages, recipients may still keep the message. WhatsApp or their devices can ignore a late delete.",

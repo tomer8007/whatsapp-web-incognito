@@ -294,7 +294,7 @@ function openSettingsDialog(initial)
 
     var make = WAModal.make;
     var handle = WAModal.open({
-        title: "WAIncognito", // the brand name
+        title: t("nav.title"),
         size: "xl",
         bodyClass: "wam-settings",
         onClose: function()

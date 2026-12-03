@@ -26,3 +26,11 @@ test("the nav icon keeps its pressed look while the popup is open and loses it o
     assert.ok(/function outside\(e\)[^\n]*close\(\)/.test(popup) && /function onKeyUp\(e\)[^\n]*close\(\)/.test(popup));
     assert.ok(/more\.addEventListener\("click", function\(\) \{ close\(\); openSettingsDialog\(\); \}\)/.test(popup));
 });
+
+test("the tooltip, the popup title and the settings dialog title all read 'Incognito options'", () => {
+    const strings = fs.readFileSync(path.join(__dirname, "..", "core", "i18n_strings.js"), "utf8");
+    assert.ok(strings.includes('"nav.title": "Incognito options"'));
+    assert.ok(!/WAIncognito settings/.test(strings + code));
+    const dialog = fs.readFileSync(path.join(__dirname, "..", "core", "settings_dialog.js"), "utf8");
+    assert.ok(/WAModal\.open\(\{\s*title: t\("nav\.title"\)/.test(dialog));
+});
