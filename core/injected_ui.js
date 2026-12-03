@@ -206,7 +206,12 @@ document.addEventListener('sendReadConfirmation', async function (e)
     exceptionsList.push(normalizeJID(data.jid));
     setTimeout(function() { exceptionsList = exceptionsList.filter(i => i !== data.jid); }, 2000);
     
-    Promise.resolve().then(function() { return WhatsAppAPI.Seen.sendSeen(chatContainer); }).then(result =>
+    // sendSeen must be called right here, before the unread counter is lowered below: it only sends a receipt for chats that
+    // still have unread messages. (A throw becomes a rejected promise; nothing after this depends on the send result.)
+    var seenPromise;
+    try { seenPromise = Promise.resolve(WhatsAppAPI.Seen.sendSeen(chatContainer)); }
+    catch (exception) { seenPromise = Promise.reject(exception); }
+    seenPromise.then(result =>
     {
         // TODO: remove the old blinking chats code
         if (data.jid in blinkingChats)
@@ -218,7 +223,7 @@ document.addEventListener('sendReadConfirmation', async function (e)
         {
             delete blockedChats[data.jid];
         }
-    });
+    }).catch(function() { console.warn("WAIncognito: sending the read receipt failed"); });
 
     if (chat) chat.unreadCount -= data.unreadCount;
 
