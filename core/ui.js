@@ -558,7 +558,7 @@ function scanForEditedLabels(root)
     for (var i = 0; i < candidates.length; i++)
     {
         var label = candidates[i];
-        if (label.children.length > 0 || labelHasOriginalButton(label)) continue;
+        if (label.children.length > 0) continue;
         if (!isEditedLabelText(label.textContent)) continue;
         addOriginalButton(label);
     }
@@ -602,11 +602,40 @@ function labelHasOriginalButton(label)
     return !!(next && next.classList && next.classList.contains("incognito-edit-original"));
 }
 
+// Exactly one button per edited message. A message can be reached by two paths: next to WhatsApp's "Edited" label, and
+// (when the id is known from the page world) in the meta row. Whichever came first used to be invisible to the other
+// (the label check only looked at the label's own neighbour), so an edit that arrived while the chat was open could
+// leave two buttons side by side. The check is now made on the whole message element, and extras are removed.
+function originalButtonsOf(holder)
+{
+    return holder && holder.querySelectorAll ? Array.from(holder.querySelectorAll(".incognito-edit-original")) : [];
+}
+
+function keepOneOriginalButton(holder, keep)
+{
+    originalButtonsOf(holder).forEach(function(button) { if (button !== keep) button.remove(); });
+}
+
 function addOriginalButton(label)
 {
+    var strict = strictMessageIdOfElement(label);
+    if (strict)
+    {
+        var existing = originalButtonsOf(strict.holder);
+        if (existing.length > 0)
+        {
+            // the label is the better place: move the button next to it, drop any further ones
+            var button = existing[0];
+            if (label.nextSibling !== button && label.parentNode) label.parentNode.insertBefore(button, label.nextSibling);
+            keepOneOriginalButton(strict.holder, button);
+            return;
+        }
+        if (label.parentNode) label.parentNode.insertBefore(makeOriginalButton(strict.id), label.nextSibling);
+        return;
+    }
     var info = messageIdOfElement(label);
     if (!info) return;
-    // one button per label: several edited messages can share a wrapper element
+    // no per-message element to count on: one button per label (several edited messages can share a wrapper element)
     if (labelHasOriginalButton(label)) return;
     label.parentNode.insertBefore(makeOriginalButton(info.id), label.nextSibling);
 }
@@ -614,7 +643,7 @@ function addOriginalButton(label)
 // no label found: put the button in the message's meta row (time + ticks), else at the end of the bubble
 function addOriginalButtonToMessage(info)
 {
-    if (info.holder.querySelector(".incognito-edit-original")) return;
+    if (originalButtonsOf(info.holder).length > 0) { keepOneOriginalButton(info.holder, originalButtonsOf(info.holder)[0]); return; }
     var meta = info.holder.querySelector("[data-testid='msg-meta']");
     var button = makeOriginalButton(info.id);
     if (meta) meta.insertBefore(button, meta.firstChild);

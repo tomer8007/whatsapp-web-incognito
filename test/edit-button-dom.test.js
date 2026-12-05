@@ -14,7 +14,7 @@ class El {
     addEventListener() {}
     appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
     get nextSibling() { const i = this.parentElement.children.indexOf(this); return this.parentElement.children[i + 1] || null; }
-    insertBefore(c, ref) { c.parentElement = this; const i = ref ? this.children.indexOf(ref) : this.children.length; this.children.splice(i, 0, c); return c; }
+    insertBefore(c, ref) { if (c.parentElement) c.remove(); c.parentElement = this; const i = ref ? this.children.indexOf(ref) : this.children.length; this.children.splice(i, 0, c); return c; }
     remove() { this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1); this.parentElement = null; }
     closest(sel) {
         for (let n = this; n; n = n.parentElement) {
@@ -27,6 +27,7 @@ class El {
     matches(sel) { return sel.includes("data-id") && !!this.getAttribute("data-id"); }
     querySelectorAll(sel) {
         if (sel == "span") return this.all().filter((e) => e.tag == "span");
+        if (sel == ".incognito-edit-original") return this.all().filter((e) => e.classList.contains("incognito-edit-original"));
         if (sel.includes("data-id")) return this.all().filter((e) => e.getAttribute("data-id") || String(e.getAttribute("data-testid") || "").startsWith("conv-msg"));
         return [];
     }
@@ -95,6 +96,38 @@ test("the button in the msg-meta row is added, and comes back after a re-render"
     // WhatsApp re-renders the meta row: our node is dropped, the label is new
     meta.children.length = 0;
     label(meta);
+    s.scanForEditedLabels(row);
+    assert.strictEqual(buttons(row).length, 1);
+});
+
+test("an edit arriving while the chat is open never leaves two Original buttons on one message", () => {
+    const s = load();
+    const row = new El("div", { "data-id": "true_1@c.us_AAA" });
+    const meta = new El("div", { "data-testid": "msg-meta" }); row.appendChild(meta);
+    // the page world reports the edit first: no label yet, the button goes into the meta row
+    s.editedMessageIds.add("AAA");
+    s.scanForEditedLabels(row);
+    assert.strictEqual(buttons(row).length, 1);
+    // then WhatsApp renders its "Edited" label: the label path must see the message already has its button
+    const l = label(meta);
+    s.scanForEditedLabels(row);
+    assert.strictEqual(buttons(row).length, 1, "label path and id path share one button");
+    assert.strictEqual(l.nextSibling.className, "incognito-edit-original", "and it moves next to the label");
+    // repeated scans, a re-rendered label while our old button stays: still one
+    meta.children.splice(meta.children.indexOf(l), 1);
+    label(meta);
+    s.scanForEditedLabels(row);
+    s.scanForEditedLabels(row);
+    assert.strictEqual(buttons(row).length, 1);
+});
+
+test("already duplicated buttons on one message are reduced to one", () => {
+    const s = load();
+    const row = new El("div", { "data-id": "true_1@c.us_AAA" });
+    const meta = new El("div", { "data-testid": "msg-meta" }); row.appendChild(meta);
+    const l = label(meta);
+    meta.appendChild(s.makeOriginalButton("AAA")); meta.appendChild(s.makeOriginalButton("AAA"));
+    assert.strictEqual(buttons(row).length, 2);
     s.scanForEditedLabels(row);
     assert.strictEqual(buttons(row).length, 1);
 });

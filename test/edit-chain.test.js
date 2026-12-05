@@ -48,6 +48,6 @@ test("the Original button is judged by its presence in the DOM, not by a remembe
     const code = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "core", "ui.js"), "utf8");
     assert.ok(!/incognitoEditBtn/.test(code), "no stale dataset flag");
     assert.ok(/function hasOriginalButton/.test(code));
-    assert.ok(/info\.holder\.querySelector\("\.incognito-edit-original"\)/.test(code));
+    assert.ok(/originalButtonsOf\(info\.holder\)/.test(code));
     assert.ok(/scanForEditedLabels\(document\.getElementById\("main"\)\)/.test(code), "periodic rescan of the open chat");
 });
