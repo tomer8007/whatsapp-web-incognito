@@ -325,6 +325,8 @@ input[type=number]::-webkit-inner-spin-button {
   text-decoration: underline;
 }
 
+.incognito-edit-spacer { display: inline-block; height: 1px; vertical-align: bottom; pointer-events: none; }
+
 .incognito-status-deleted-label
 {
   position: fixed;

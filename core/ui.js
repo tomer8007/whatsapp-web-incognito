@@ -528,6 +528,35 @@ function keepOneOriginalButton(holder, keep)
     originalButtonsOf(holder).forEach(function(button) { if (button !== keep) button.remove(); });
 }
 
+// WhatsApp reserves an invisible space at the end of the text for its own meta line (Edited, time, ticks) and lays the meta line
+// over it. Our button makes that line wider than the reserved space, so on a short message the meta wrapped and covered the text.
+// A spacer of the button's width, placed right before the meta line, makes the text leave room for it as well. One per message,
+// removed when the message has no button.
+function syncOriginalSpacer(holder)
+{
+    if (!holder || !holder.querySelectorAll) return;
+    var spacers = Array.from(holder.querySelectorAll(".incognito-edit-spacer"));
+    var buttons = originalButtonsOf(holder);
+    var meta = holder.querySelector("[data-testid='msg-meta']");
+    if (buttons.length == 0 || !meta || !meta.parentNode)
+    {
+        spacers.forEach(function(spacer) { spacer.remove(); });
+        return;
+    }
+    var spacer = spacers[0];
+    spacers.slice(1).forEach(function(extra) { extra.remove(); });
+    if (!spacer)
+    {
+        spacer = document.createElement("span");
+        spacer.className = "incognito-edit-spacer";
+        spacer.setAttribute("aria-hidden", "true");
+    }
+    if (spacer.nextSibling !== meta || spacer.parentNode !== meta.parentNode) meta.parentNode.insertBefore(spacer, meta);
+    // button width plus its side margins (8px); a text-length estimate until it has been laid out
+    var width = buttons[0].offsetWidth || String(buttons[0].textContent || "").length * 6;
+    spacer.style.width = (width + 8) + "px";
+}
+
 function addOriginalButton(label)
 {
     var strict = strictMessageIdOfElement(label);
@@ -540,9 +569,11 @@ function addOriginalButton(label)
             var button = existing[0];
             if (label.nextSibling !== button && label.parentNode) label.parentNode.insertBefore(button, label.nextSibling);
             keepOneOriginalButton(strict.holder, button);
+            syncOriginalSpacer(strict.holder);
             return;
         }
         if (label.parentNode) label.parentNode.insertBefore(makeOriginalButton(strict.id), label.nextSibling);
+        syncOriginalSpacer(strict.holder);
         return;
     }
     var info = messageIdOfElement(label);
@@ -555,11 +586,12 @@ function addOriginalButton(label)
 // no label found: put the button in the message's meta row (time + ticks), else at the end of the bubble
 function addOriginalButtonToMessage(info)
 {
-    if (originalButtonsOf(info.holder).length > 0) { keepOneOriginalButton(info.holder, originalButtonsOf(info.holder)[0]); return; }
+    if (originalButtonsOf(info.holder).length > 0) { keepOneOriginalButton(info.holder, originalButtonsOf(info.holder)[0]); syncOriginalSpacer(info.holder); return; }
     var meta = info.holder.querySelector("[data-testid='msg-meta']");
     var button = makeOriginalButton(info.id);
     if (meta) meta.insertBefore(button, meta.firstChild);
     else info.holder.appendChild(button);
+    syncOriginalSpacer(info.holder);
 }
 
 document.addEventListener("waIncognitoEdited", function(e)

@@ -13,7 +13,7 @@ class El {
     setAttribute(k, v) { this.attrs[k] = v; }
     addEventListener() {}
     appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
-    get nextSibling() { const i = this.parentElement.children.indexOf(this); return this.parentElement.children[i + 1] || null; }
+    get nextSibling() { if (!this.parentElement) return null; const i = this.parentElement.children.indexOf(this); return this.parentElement.children[i + 1] || null; }
     insertBefore(c, ref) { if (c.parentElement) c.remove(); c.parentElement = this; const i = ref ? this.children.indexOf(ref) : this.children.length; this.children.splice(i, 0, c); return c; }
     remove() { this.parentElement.children.splice(this.parentElement.children.indexOf(this), 1); this.parentElement = null; }
     closest(sel) {
@@ -25,7 +25,9 @@ class El {
     }
     all() { return this.children.flatMap((c) => [c, ...c.all()]); }
     matches(sel) { return sel.includes("data-id") && !!this.getAttribute("data-id"); }
+    get style() { return this._style || (this._style = {}); }
     querySelectorAll(sel) {
+        if (sel == ".incognito-edit-spacer") return this.all().filter((e) => e.classList.contains("incognito-edit-spacer"));
         if (sel == "span") return this.all().filter((e) => e.tag == "span");
         if (sel == ".incognito-edit-original") return this.all().filter((e) => e.classList.contains("incognito-edit-original"));
         if (sel.includes("data-id")) return this.all().filter((e) => e.getAttribute("data-id") || String(e.getAttribute("data-testid") || "").startsWith("conv-msg"));
@@ -130,4 +132,23 @@ test("already duplicated buttons on one message are reduced to one", () => {
     assert.strictEqual(buttons(row).length, 2);
     s.scanForEditedLabels(row);
     assert.strictEqual(buttons(row).length, 1);
+});
+
+test("the meta line gets one spacer as wide as the button, so the text leaves room for it; no button, no spacer", () => {
+    const s = load();
+    const row = new El("div", { "data-id": "true_1@c.us_AAA" });
+    const bubble = new El("div"); row.appendChild(bubble);
+    const meta = new El("div", { "data-testid": "msg-meta" }); bubble.appendChild(meta);
+    const l = label(meta);
+    s.scanForEditedLabels(row);
+    s.scanForEditedLabels(row);
+    const spacers = row.all().filter((e) => e.className == "incognito-edit-spacer");
+    assert.strictEqual(spacers.length, 1);
+    assert.strictEqual(spacers[0].nextSibling, meta, "right before the meta line");
+    assert.ok(parseInt(spacers[0].style.width) > 8);
+    assert.strictEqual(buttons(row).length, 1);
+    // the button is dropped by a re-render: the spacer goes with it
+    buttons(row)[0].remove();
+    s.syncOriginalSpacer(row);
+    assert.strictEqual(row.all().filter((e) => e.className == "incognito-edit-spacer").length, 0);
 });
