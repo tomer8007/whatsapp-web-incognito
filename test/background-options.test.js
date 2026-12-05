@@ -19,8 +19,6 @@ const DEFAULTS = {
     deleteForEveryoneAnyTime: false,
     keepDisappearing: false,
     saveDeletedStatus: false,
-    vaultRetentionDays: 90,
-    vaultMaxMB: 500,
     blurChatList: false,
     blurMessages: false,
     blurMedia: false,

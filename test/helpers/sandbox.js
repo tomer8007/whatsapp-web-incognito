@@ -33,7 +33,7 @@ function createSandbox(globals = {}) {
 // Runs extension scripts in the sandbox, in order, like <script> tags.
 function loadScripts(sandbox, relativePaths) {
     // Page-world files that open IndexedDB rely on openDatabaseHealing from core/utils.js (core_injection.js loads it first).
-    const needsOpener = relativePaths.some((p) => p === "core/interception.js" || p === "core/vault.js");
+    const needsOpener = relativePaths.some((p) => p === "core/interception.js");
     if (needsOpener && !relativePaths.includes("core/utils.js")) relativePaths = ["core/utils.js", ...relativePaths];
     for (const relativePath of relativePaths) {
         const code = fs.readFileSync(path.join(ROOT, relativePath), "utf8");

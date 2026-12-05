@@ -9,8 +9,6 @@ function load() {
 
 test("known codes and English exception messages become translated texts", () => {
     const s = load();
-    assert.strictEqual(s.userErrorText("wrong-passphrase"), "Wrong passphrase");
-    assert.strictEqual(s.userErrorText(new Error("Vault is locked")), "Vault locked");
     assert.strictEqual(s.userErrorText("send-function-not-found"), s.t("err.sendNotFound"));
     assert.strictEqual(s.userErrorText("no-answer"), s.t("sched.noAnswer"));
     assert.strictEqual(s.userErrorText("not-a-group"), s.t("hidetag.notGroup"));
@@ -26,7 +24,7 @@ test("unknown errors get one translated sentence with the raw detail, empty erro
 
 test("every code the page world can report maps to a translation", () => {
     const s = load();
-    for (const code of ["no-answer", "wrong-passphrase", "vault-locked", "vault-not-loaded", "send-function-not-found", "create-function-not-found", "sticker-send-function-not-found",
+    for (const code of ["no-answer", "send-function-not-found", "create-function-not-found", "sticker-send-function-not-found",
                         "chat-not-found", "status-not-found", "status-download-failed", "no-media", "media-unavailable", "disabled", "not-a-group", "empty-selection",
                         "no-members", "no-metadata", "unknown-member", "empty-text"]) {
         assert.ok(!/Something went wrong/.test(s.userErrorText(code)), code + " is not mapped");

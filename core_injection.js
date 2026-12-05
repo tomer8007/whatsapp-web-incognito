@@ -20,7 +20,6 @@ async function injectScripts()
 	await injectScript('core/i18n.js');
 	await injectScript('core/i18n_strings.js');
 	await injectScript('core/diagnostics.js');
-	await injectScript('core/vault.js');
 	await injectScript('core/contact_rules.js');
 	await injectScript('core/edit_tracker.js');
 	await injectScript('core/ephemeral_keeper.js');

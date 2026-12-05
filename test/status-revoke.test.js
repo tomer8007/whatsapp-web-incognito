@@ -114,19 +114,3 @@ test("findStatusMessageIdInFiber finds the viewed status id in the React props c
     assert.strictEqual(s.findStatusMessageIdInFiber({ memoizedProps: {}, return: null }), null);
     assert.strictEqual(s.findStatusMessageIdInFiber(null), null);
 });
-
-test("legacy migration respects an explicit record kind", async () => {
-    const sandbox = createSandbox({ crypto: globalThis.crypto, TextEncoder, TextDecoder, atob });
-    loadScripts(sandbox, ["core/vault.js"]);
-    const storage = sandbox.createMemoryVaultStorage();
-    const legacy = {
-        readAll: async () => [{ store: "msgs", record: { id: "S1", kind: "status", Jid: "status@broadcast", body: "x" } },
-                              { store: "msgs", record: { id: "D1", Jid: "1@c.us", body: "y" } }],
-        clearAll: async () => {},
-    };
-    sandbox.Vault.init({ storage, legacy, iterations: 1000 });
-    await sandbox.Vault.setup("pw");
-    await sandbox.Vault.migrateFromPlaintextDB();
-    assert.strictEqual((await sandbox.Vault.get("S1")).kind, "status");
-    assert.strictEqual((await sandbox.Vault.get("D1")).kind, "deleted");
-});

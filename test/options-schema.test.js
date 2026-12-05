@@ -24,8 +24,6 @@ const EXPECTED_DEFAULTS = {
     deleteForEveryoneAnyTime: false,
     keepDisappearing: false,
     saveDeletedStatus: false,
-    vaultRetentionDays: 90,
-    vaultMaxMB: 500,
     blurChatList: false,
     blurMessages: false,
     blurMedia: false,
@@ -58,6 +56,6 @@ test("every entry has a valid type and default, and carries no display text", ()
 
 test("parseOptionValue converts menu input values to the schema type", () => {
     const sandbox = loadSchema();
-    assert.strictEqual(sandbox.parseOptionValue("vaultMaxMB", "250"), 250);
-    assert.strictEqual(sandbox.parseOptionValue("vaultMaxMB", "abc"), 500, "invalid number falls back to default");
+    assert.strictEqual(sandbox.parseOptionValue("safetyDelay", "250"), 250);
+    assert.strictEqual(sandbox.parseOptionValue("safetyDelay", "abc"), 0, "invalid number falls back to default");
 });

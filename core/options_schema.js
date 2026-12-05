@@ -23,8 +23,6 @@ var OPTIONS_SCHEMA = [
     { key: "deleteForEveryoneAnyTime", type: "bool", default: false },
     { key: "keepDisappearing", type: "bool", default: false },
     { key: "saveDeletedStatus", type: "bool", default: false },
-    { key: "vaultRetentionDays", type: "number", default: 90 },
-    { key: "vaultMaxMB", type: "number", default: 500 },
 
     { key: "blurChatList", type: "bool", default: false },
     { key: "blurMessages", type: "bool", default: false },

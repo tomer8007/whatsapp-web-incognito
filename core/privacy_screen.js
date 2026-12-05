@@ -1,6 +1,6 @@
 //
 // Privacy screen (isolated world): blur classes on <body> (the CSS is in styles.css).
-// This is a privacy screen, not data security: use the Vault to protect data.
+// This is a privacy screen, not data security.
 //
 
 

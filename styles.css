@@ -316,17 +316,6 @@ input[type=number]::-webkit-inner-spin-button {
 
 .incognito-toast-close:hover { background: var(--WDS-surface-highlight, rgba(128, 128, 128, 0.2)); }
 
-.incognito-vault-unlock-button
-{
-  margin-left: 6px;
-  padding: 2px 8px;
-  border: 1px solid currentColor;
-  border-radius: 10px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
 .incognito-edit-original
 {
   margin: 0 4px;

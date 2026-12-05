@@ -2,7 +2,7 @@
 // The main popup (isolated world): opened by the incognito icon in WhatsApp's left navigation.
 // A left list of categories and a content panel (one column on narrow screens). Built on WAModal (core/modal.js).
 // The data (SETTINGS_CATEGORIES) is plain and unit-tested: every option of core/options_schema.js is in exactly one category.
-// The functions called at click time (setOptionFromMenu, openVaultModal, ...) are defined in core/ui.js.
+// The functions called at click time (setOptionFromMenu, ...) are defined in core/ui.js.
 //
 
 // Feather-style 24x24 stroke icons (inner markup only)
@@ -37,7 +37,7 @@ var SETTINGS_ICONS = {
 };
 
 // item types: toggle {key}, number {key, unit}, action {action, labelKey, descKey}, note {textKey},
-// contacts, vault-status, scheduled-receipts, scheduled-messages, diagnostics.
+// contacts, scheduled-receipts, scheduled-messages, diagnostics.
 // Texts are translation keys: category cat.<id> / cat.<id>.intro, sections sec.*, options opt.<key> and opt.<key>.desc.
 var SETTINGS_CATEGORIES = [
     { id: "privacy", icon: "eyeOff",
@@ -89,18 +89,6 @@ var SETTINGS_CATEGORIES = [
             { type: "toggle", key: "blurAvatars", icon: "user" },
         ] },
       ] },
-    { id: "vault", icon: "shield",
-      sections: [
-        { titleKey: "sec.status", items: [
-            { type: "vault-status" },
-            { type: "action", action: "vault", icon: "key", labelKey: "act.vault", descKey: "act.vault.desc" },
-        ] },
-        { titleKey: "sec.storage", items: [
-            { type: "number", key: "vaultRetentionDays", icon: "calendar", unitKey: "unit.days" },
-            { type: "number", key: "vaultMaxMB", icon: "database", unitKey: "unit.mb" },
-            { type: "note", textKey: "note.vault" },
-        ] },
-      ] },
     { id: "schedule", icon: "clock",
       sections: [
         { titleKey: "sec.schedOptions", items: [ { type: "toggle", key: "sendLaterEnabled", icon: "clock" } ] },
@@ -138,12 +126,6 @@ function settingsSchemaEntry(key)
 function settingsIconSVG(name)
 {
     return '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (SETTINGS_ICONS[name] || "") + '</svg>';
-}
-
-// "12.5 MB" style size
-function formatMegabytes(bytes)
-{
-    return (bytes / (1024 * 1024)).toFixed(2) + " " + t("unit.mb");
 }
 
 // does the contact have a rule other than "default"?
@@ -258,7 +240,6 @@ function filterContactList(contexts, rules, query, filter, limit)
 }
 
 var settingsActions = {
-    "vault": function() { openVaultModal(); },
     "hidetag-open": function() { openHidetagFromActiveChat(); },
 };
 
@@ -458,21 +439,6 @@ function openSettingsDialog(initial)
     function renderNote(item)
     {
         return make("p", "wam-note", t(item.textKey));
-    }
-
-    function renderVaultStatus()
-    {
-        var box = make("div", "wam-callout");
-        box.textContent = t("vault.checking");
-        sendVaultCommand("status").then(function(result)
-        {
-            if (!result.ok || !result.status) { box.textContent = t("vault.status.unavailable", { reason: result.error ? userErrorText(result.error) : t("vault.pageNotReady") }); return; }
-            var status = result.status;
-            if (!status.isSetUp) box.textContent = t("vault.status.none");
-            else if (!status.isUnlocked) box.textContent = t("vault.status.locked");
-            else box.textContent = t("vault.status.open", { count: status.count, size: formatMegabytes(status.bytes) });
-        });
-        return box;
     }
 
     // "Per-contact privacy": a searchable, filterable, paged list of the user's chats (names only, never messages)
@@ -859,7 +825,7 @@ function openSettingsDialog(initial)
     var renderers = {
         toggle: renderToggle, number: renderNumber, action: renderAction, note: renderNote,
         contacts: renderContacts,
-        "vault-status": renderVaultStatus, "scheduled-receipts": renderScheduledReceipts,
+        "scheduled-receipts": renderScheduledReceipts,
         "scheduled-messages": renderScheduledMessages, diagnostics: renderDiagnostics,
     };
 

@@ -13,8 +13,6 @@ var deletedMessageResponses = createResponseRouter(document, "onDeletedMessageRe
 var deviceTypeResponses = createResponseRouter(document, "onDeviceTypeReceived", 10000);
 var diagnosticsResponses = createResponseRouter(document, "waIncognitoDiagnosticsResult", 5000);
 
-var vaultResponses = createResponseRouter(document, "waIncognitoVaultResult", 120000);
-
 // Entries added to the context menu of a chat in the chat list. The page world (core/chat_menu_context.js) answers
 // `onDropdownOpened` with the chat; run(context) gets {jids, primaryJid, name, isGroup}.
 // Features append {id, label, run} below their own code.
@@ -418,92 +416,6 @@ function escapeHTML(text)
 }
 
 //
-// Vault (core/vault.js lives in the page world; the passphrase is sent there through waIncognitoVaultCommand)
-//
-function sendVaultCommand(cmd, passphrase)
-{
-    return new Promise(function(resolve)
-    {
-        var requestId = "vault-" + Date.now() + "-" + Math.random();
-        vaultResponses.waitFor(requestId, resolve);
-        document.dispatchEvent(new CustomEvent("waIncognitoVaultCommand", { detail: JSON.stringify({cmd: cmd, passphrase: passphrase, messageID: requestId}) }));
-    });
-}
-
-function vaultThreatModelHTML() { return escapeHTML(t("vault.threat")); }
-
-async function openVaultModal()
-{
-    var result = await sendVaultCommand("status");
-    if (!result.ok || !result.status)
-    {
-        WAModal.fire({ title: t("vault.unavailable"), text: result.error ? userErrorText(result.error) : t("vault.pageNotReady"), icon: "error", confirmButtonText: t("common.ok") });
-        return;
-    }
-    var status = result.status;
-
-    if (!status.isSetUp)
-    {
-        var setup = await WAModal.fire({
-            title: t("vault.create.title"),
-            html: "<div style='font-size: 14px'>" + vaultThreatModelHTML() + "<br><br>" +
-                  "<b style='color: var(--wam-danger)'>" + escapeHTML(t("vault.create.warning")) + "</b><br><br>" +
-                  escapeHTML(t("vault.create.migrate")) + "</div>" +
-                  "<input type='password' id='incognito-vault-pass1' class='wam-input' placeholder='" + escapeHTML(t("vault.pass1")) + "'>" +
-                  "<input type='password' id='incognito-vault-pass2' class='wam-input' placeholder='" + escapeHTML(t("vault.pass2")) + "'>",
-            showCancelButton: true,
-            confirmButtonText: t("vault.create.confirm"),
-            cancelButtonText: t("common.cancel"),
-            preConfirm: function()
-            {
-                var pass1 = document.getElementById("incognito-vault-pass1").value;
-                var pass2 = document.getElementById("incognito-vault-pass2").value;
-                if (pass1.length < 8) { WAModal.showValidationMessage(t("vault.err.short")); return false; }
-                if (pass1 !== pass2) { WAModal.showValidationMessage(t("vault.err.mismatch")); return false; }
-                return pass1;
-            },
-        });
-        if (!setup.isConfirmed) return;
-        var setupResult = await sendVaultCommand("setup", setup.value);
-        if (setupResult.ok)
-            WAModal.fire({ title: t("vault.created.title"), text: t("vault.created.text", { count: setupResult.migrated }), icon: "success", confirmButtonText: t("common.ok") });
-        else
-            WAModal.fire({ title: t("vault.createFailed"), text: setupResult.error ? userErrorText(setupResult.error) : "", icon: "error", confirmButtonText: t("common.ok") });
-        return;
-    }
-
-    if (!status.isUnlocked)
-    {
-        var unlock = await WAModal.fire({
-            title: t("vault.unlock.title"),
-            html: "<div style='font-size: 14px'>" + vaultThreatModelHTML() + "</div>",
-            input: "password",
-            inputPlaceholder: t("vault.unlock.placeholder"),
-            showCancelButton: true,
-            confirmButtonText: t("vault.unlock.confirm"),
-            cancelButtonText: t("common.cancel"),
-        });
-        if (!unlock.isConfirmed) return;
-        var unlockResult = await sendVaultCommand("unlock", unlock.value);
-        if (unlockResult.ok)
-            WAModal.fire({ title: t("vault.unlocked.title"), text: t("vault.unlocked.text"), icon: "success", timer: 2500, confirmButtonText: t("common.ok") });
-        else
-            WAModal.fire({ title: t("vault.wrong"), icon: "error", confirmButtonText: t("common.ok") });
-        return;
-    }
-
-    var info = await WAModal.fire({
-        title: t("vault.unlocked.title"),
-        html: "<div style='font-size: 14px'>" + vaultThreatModelHTML() + "<br><br>" +
-              escapeHTML(t("vault.contents", { count: status.count, size: (status.bytes / (1024 * 1024)).toFixed(2) })) + "</div>",
-        showCancelButton: true,
-        confirmButtonText: t("vault.lock"),
-        cancelButtonText: t("common.close"),
-    });
-    if (info.isConfirmed) await sendVaultCommand("lock");
-}
-
-//
 // Edit history (core/edit_tracker.js): a small "Original" button next to WhatsApp's "Edited" label
 //
 // WhatsApp's own "Edited" label in the languages of this extension (its text varies, so the primary hook is the id set below)
@@ -668,11 +580,6 @@ function showEditHistory(messageId)
 {
     editHistoryResponses.waitFor(messageId, function(data)
     {
-        if (data.locked)
-        {
-            WAModal.fire({ title: t("vault.locked"), text: t("edit.locked"), icon: "info", confirmButtonText: t("common.ok") });
-            return;
-        }
         var html;
         if (!data.edits || data.edits.length == 0)
         {
@@ -793,7 +700,7 @@ function requestEphemeralForChat(context)
     {
         var requestId = "eph-" + Date.now() + "-" + Math.random();
         ephemeralResponses.waitFor(requestId, resolve);
-        setTimeout(function() { resolve({ items: [], locked: false, timedOut: true }); }, 10500);
+        setTimeout(function() { resolve({ items: [], timedOut: true }); }, 10500);
         document.dispatchEvent(new CustomEvent("getEphemeralForChat", { detail: JSON.stringify({ messageID: requestId, chatJids: context.jids }) }));
     });
 }
@@ -801,12 +708,6 @@ function requestEphemeralForChat(context)
 async function openEphemeralModal(context)
 {
     var data = await requestEphemeralForChat(context);
-    if (data.locked)
-    {
-        WAModal.fire({ title: t("vault.locked"), text: t("eph.locked"), icon: "info", confirmButtonText: t("common.ok") });
-        return;
-    }
-
     var html;
     if (!data.items || data.items.length == 0)
     {
@@ -2037,23 +1938,6 @@ function restoreDeletedMessageIfNeeded(messageNode, msgID)
     deletedMessageResponses.waitFor(msgID, function(data)
     {
         var messageData = data.messageData;
-
-        if (data.locked)
-        {
-            // archived in the vault, but the vault is locked: show that instead of the content
-            markMessageDeleted(messageNode);
-            if (!messageNode.textContent.includes("message was deleted")) return;
-
-            var lockedSubElement = messageNode.getElementsByClassName(UIClassNames.CHAT_MESSAGE_INNER_TEXT_DIV)[0];
-            if (!lockedSubElement) return;
-            lockedSubElement.textContent = t("restore.locked") + " ";
-            var unlockButton = document.createElement("button");
-            unlockButton.className = "incognito-vault-unlock-button";
-            unlockButton.textContent = t("vault.unlock.title");
-            unlockButton.addEventListener("click", function(e) { e.stopPropagation(); openVaultModal(); });
-            lockedSubElement.appendChild(unlockButton);
-            return;
-        }
 
         if (data.blockedRevoke && messageData == undefined)
         {

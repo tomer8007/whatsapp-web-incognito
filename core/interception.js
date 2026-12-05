@@ -516,21 +516,7 @@ async function saveDeletedMessage(deletedMessage, deletedMessageKey, revokeMessa
     deletedMsgRecord.lat = deletedMessage.lat;
     if (kind != "deleted") deletedMsgRecord.kind = kind; // "status": the plaintext `msgs` store holds it too, so keep the kind
 
-    if ("id" in deletedMsgRecord && await isVaultSetUp())
-    {
-        try
-        {
-            await Vault.put(Object.assign({ kind: kind, ts: Date.now(), chatJid: deletedMsgRecord.Jid }, deletedMsgRecord));
-            console.log("WhatsIncognito: Saved a deleted message to the vault.");
-            return true;
-        }
-        catch (e)
-        {
-            console.error("WhatsIncognito: Could not save deleted message to the vault");
-            console.error(e);
-        }
-    }
-    else if ("id" in deletedMsgRecord)
+    if ("id" in deletedMsgRecord)
     {
         return await new Promise(function(resolve)
         {
@@ -732,64 +718,11 @@ function initialize()
     if (WALogs)
         hookLogs();
     initializeDeletedMessagesDB();
-    initializeVault();
 }
 
-//
-// Vault (core/vault.js)
-//
-
-var VAULT_RETENTION_INTERVAL_MS = 60 * 60 * 1000;
-
-function initializeVault()
-{
-    if (typeof Vault == "undefined" || typeof indexedDB == "undefined") return;
-
-    Vault.init({ storage: createIndexedDBVaultStorage(), legacy: createLegacyDeletedMsgsAdapter() });
-    if (typeof Diagnostics != "undefined")
-        Diagnostics.register("vault", "db", "waIncognitoVault", function() { return createIndexedDBVaultStorage.isOpen === true; });
-
-    // on load (once the options arrived) and then every hour
-    setTimeout(runVaultRetention, 30 * 1000);
-}
-
-async function runVaultRetention()
-{
-    try
-    {
-        if (await isVaultSetUp())
-        {
-            var options = window.WAIncognitoOptions || defaultOptions();
-            var removed = await Vault.enforceRetention({ maxDays: options.vaultRetentionDays,
-                                                         maxBytes: options.vaultMaxMB * 1024 * 1024, now: Date.now() });
-            if (removed > 0) console.log("WAIncognito: vault retention removed " + removed + " records");
-        }
-    }
-    catch (e)
-    {
-        console.warn("WAIncognito: vault retention failed");
-        console.warn(e);
-    }
-    setTimeout(runVaultRetention, VAULT_RETENTION_INTERVAL_MS);
-}
-
-async function isVaultSetUp()
-{
-    if (typeof Vault == "undefined") return false;
-    try { return await Vault.isSetUp(); }
-    catch (e) { return false; }
-}
-
-// Saves an archive record (deleted / edit / ephemeral / status) to the vault when it is set up,
-// otherwise to the given plaintext store of the deletedMsgs DB (the old behavior).
+// Saves an archive record (edit / ephemeral / status) to the given store of the plaintext deletedMsgs DB.
 async function saveArchiveRecord(record, legacyStoreName)
 {
-    if (await isVaultSetUp())
-    {
-        await Vault.put(record);
-        return "vault";
-    }
-
     if (window.deletedMessagesDB == null || !window.deletedMessagesDB.objectStoreNames.contains(legacyStoreName))
     {
         console.warn("WAIncognito: archive database is not open, record not saved");
@@ -804,43 +737,28 @@ async function saveArchiveRecord(record, legacyStoreName)
     });
 }
 
-// All saved versions of an edited message, oldest first. -> {edits: [...], locked: bool}
+// All saved versions of an edited message, oldest first. -> {edits: [...]}
 async function loadEditHistory(targetId)
 {
-    if (await isVaultSetUp())
-    {
-        if (!Vault.isUnlocked()) return { edits: [], locked: true };
-        return { edits: await Vault.listByIdPrefix("edit:" + targetId + ":"), locked: false };
-    }
-
     var db = window.deletedMessagesDB;
-    if (db == null || !db.objectStoreNames.contains("edits")) return { edits: [], locked: false };
+    if (db == null || !db.objectStoreNames.contains("edits")) return { edits: [] };
 
     return new Promise(function(resolve)
     {
         var request = db.transaction("edits", "readonly").objectStore("edits").index("targetId_index").getAll(targetId);
         request.onsuccess = function()
         {
-            resolve({ edits: request.result.sort(function(a, b) { return a.ts - b.ts; }), locked: false });
+            resolve({ edits: request.result.sort(function(a, b) { return a.ts - b.ts; }) });
         };
-        request.onerror = function() { resolve({ edits: [], locked: false }); };
+        request.onerror = function() { resolve({ edits: [] }); };
     });
 }
 
-// All saved disappearing messages of the chats with these JIDs (pn and lid forms). -> {records: [...], locked: bool}
+// All saved disappearing messages of the chats with these JIDs (pn and lid forms). -> {records: [...]}
 async function loadEphemeralForChats(chatJids)
 {
-    if (await isVaultSetUp())
-    {
-        if (!Vault.isUnlocked()) return { records: [], locked: true };
-        var all = [];
-        for (var i = 0; i < chatJids.length; i++)
-            all = all.concat(await Vault.listByChat(chatJids[i], "ephemeral"));
-        return { records: all, locked: false };
-    }
-
     var db = window.deletedMessagesDB;
-    if (db == null || !db.objectStoreNames.contains("ephemeral")) return { records: [], locked: false };
+    if (db == null || !db.objectStoreNames.contains("ephemeral")) return { records: [] };
 
     var records = [];
     for (var j = 0; j < chatJids.length; j++)
@@ -852,14 +770,12 @@ async function loadEphemeralForChats(chatJids)
             request.onerror = function() { resolve([]); };
         }));
     }
-    return { records: records, locked: false };
+    return { records: records };
 }
 
-// One saved disappearing message by id (vault must be unlocked when it is set up)
+// One saved disappearing message by id
 async function loadEphemeralRecord(id)
 {
-    if (await isVaultSetUp()) return Vault.isUnlocked() ? Vault.get(id) : null;
-
     var db = window.deletedMessagesDB;
     if (db == null || !db.objectStoreNames.contains("ephemeral")) return null;
     return new Promise(function(resolve)
@@ -895,12 +811,11 @@ function findStatusMessageInFiber(fiber)
     return null;
 }
 
-// Is there an archived copy (vault or plaintext) of this message id? Never throws.
+// Is there an archived copy of this message id? Never throws.
 async function isMessageArchived(messageId)
 {
     try
     {
-        if (await isVaultSetUp()) return await Vault.has(messageId);
         var db = window.deletedMessagesDB;
         if (!db || !db.objectStoreNames.contains("msgs")) return false;
         return await new Promise(function(resolve)

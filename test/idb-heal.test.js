@@ -68,12 +68,3 @@ test("when another tab upgrades, our connection closes and reopens", async () =>
     assert.ok(s.window.deletedMessagesDB && !s.window.deletedMessagesDB.closed);
     assert.strictEqual(s.window.deletedMessagesDB.version, 4);
 });
-
-test("vault DB is created and heals through the same opener", async () => {
-    const fake = createFakeIndexedDB({ waIncognitoVault: { version: 1, stores: ["meta"] } });
-    const s = createSandbox({ indexedDB: fake, setTimeout: realTimers.setTimeout, clearTimeout });
-    loadScripts(s, ["core/utils.js", "core/vault.js"]);
-    const storage = s.createIndexedDBVaultStorage();
-    await storage.getMeta().catch(() => {}); // fake has no transactions; only the open matters
-    assert.deepStrictEqual(stores(fake, "waIncognitoVault"), ["meta", "records"]);
-});

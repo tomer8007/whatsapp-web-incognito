@@ -8,10 +8,10 @@ function load() {
     return loadScripts(createSandbox(), ["core/options_schema.js", "core/i18n.js", "core/i18n_strings.js", "core/modal.js", "core/settings_dialog.js"]);
 }
 
-test("the settings popup has the nine categories in order, named in English", () => {
+test("the settings popup has the eight categories in order, named in English", () => {
     const s = load();
     assert.deepStrictEqual([...s.SETTINGS_CATEGORIES.map((c) => s.t("cat." + c.id))],
-        ["Privacy", "Per-contact privacy", "Messages", "Notifications", "Screen", "Vault", "Scheduling", "Utilities", "Diagnostics"]);
+        ["Privacy", "Per-contact privacy", "Messages", "Notifications", "Screen", "Scheduling", "Utilities", "Diagnostics"]);
 });
 
 test("every option of the schema is in exactly one category (safetyDelay has been hidden since the old menu)", () => {
@@ -138,12 +138,12 @@ test("routing: a chat context opens its detail page, a category id or nothing op
     const plain = (route) => ({ category: route.category, contact: route.contact });
     assert.deepStrictEqual(plain(resolveSettingsRoute({ category: "contacts", contact: person }, first)), { category: "contacts", contact: person });
     assert.deepStrictEqual(plain(resolveSettingsRoute({ contact: group }, first)), { category: "contacts", contact: group }, "a contact alone still lands in contacts");
-    assert.strictEqual(resolveSettingsRoute({ category: "vault", contact: person }, first).category, "contacts", "a contact always means its page");
+    assert.strictEqual(resolveSettingsRoute({ category: "screen", contact: person }, first).category, "contacts", "a contact always means its page");
     // the list path and the generic entry points are unchanged
     assert.deepStrictEqual(plain(resolveSettingsRoute("contacts", first)), { category: "contacts", contact: null });
     assert.deepStrictEqual(plain(resolveSettingsRoute("screen", first)), { category: "screen", contact: null });
     assert.deepStrictEqual(plain(resolveSettingsRoute(undefined, first)), { category: first, contact: null });
-    assert.deepStrictEqual(plain(resolveSettingsRoute({ category: "vault" }, first)), { category: "vault", contact: null });
+    assert.deepStrictEqual(plain(resolveSettingsRoute({ category: "screen" }, first)), { category: "screen", contact: null });
     assert.deepStrictEqual(plain(resolveSettingsRoute({}, first)), { category: first, contact: null });
 });
 

@@ -672,7 +672,7 @@ function findExport(exportName, nameHint)
 }
 
 //
-// IndexedDB helper. It lives here (not in its own file) so it is always loaded before vault.js and interception.js.
+// IndexedDB helper. It lives here (not in its own file) so it is always loaded before interception.js.
 //
 // Self-healing IndexedDB opener (page world). Never deletes data.
 //
