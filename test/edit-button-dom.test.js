@@ -36,6 +36,7 @@ class El {
     querySelector(sel) {
         if (sel.startsWith(":scope >")) return this.children.find((c) => c.classList.contains(sel.slice(sel.indexOf(".") + 1))) || null;
         if (sel.startsWith(".")) return this.all().find((e) => e.classList.contains(sel.slice(1))) || null;
+        if (sel.includes("selectable-text")) return this.all().find((e) => e.getAttribute("data-testid") == "selectable-text") || null;
         if (sel.includes("msg-meta")) return this.all().find((e) => e.getAttribute("data-testid") == "msg-meta") || null;
         return null;
     }
@@ -47,6 +48,7 @@ function load() {
     const end = code.indexOf('document.addEventListener("waIncognitoEdited"');
     const sandbox = {
         document: { createElement: (tag) => new El(tag) },
+        window: { getComputedStyle: (e) => ({ visibility: e.getAttribute("data-vis") || "visible" }) },
         t: (k) => k, showEditHistory() {}, Array, String, Set,
     };
     vm.createContext(sandbox);
@@ -134,21 +136,46 @@ test("already duplicated buttons on one message are reduced to one", () => {
     assert.strictEqual(buttons(row).length, 1);
 });
 
-test("the meta line gets one spacer as wide as the button, so the text leaves room for it; no button, no spacer", () => {
-    const s = load();
+// WhatsApp's structure: content C > [text block TB (text + hidden copy of the meta), float wrapper MW > meta > inner span > items]
+function realMessage() {
     const row = new El("div", { "data-id": "true_1@c.us_AAA" });
-    const bubble = new El("div"); row.appendChild(bubble);
-    const meta = new El("div", { "data-testid": "msg-meta" }); bubble.appendChild(meta);
-    const l = label(meta);
+    const tb = new El("div"); row.appendChild(tb);
+    tb.appendChild(new El("span", { "data-testid": "selectable-text" }));
+    const inline = new El("span"); tb.appendChild(inline);
+    const hidden = new El("span", { "data-vis": "hidden" }); inline.appendChild(hidden);
+    hidden.appendChild(new El("span", { "data-vis": "hidden" })); // mirror of "Edited"
+    hidden.appendChild(new El("span", { "data-vis": "hidden" })); // mirror of the time
+    const mw = new El("div"); row.appendChild(mw);
+    const meta = new El("div", { "data-testid": "msg-meta" }); mw.appendChild(meta);
+    const inner = new El("span"); meta.appendChild(inner);
+    const l = label(inner);
+    inner.appendChild(new El("span")); // the time
+    return { row, hidden, inner, l };
+}
+const spacersOf = (root) => root.all().filter((e) => e.className == "incognito-edit-spacer");
+
+test("one placeholder as wide as the button goes into the hidden copy of the meta, where the button is in the real meta", () => {
+    const s = load();
+    const { row, hidden } = realMessage();
     s.scanForEditedLabels(row);
     s.scanForEditedLabels(row);
-    const spacers = row.all().filter((e) => e.className == "incognito-edit-spacer");
-    assert.strictEqual(spacers.length, 1);
-    assert.strictEqual(spacers[0].nextSibling, meta, "right before the meta line");
-    assert.ok(parseInt(spacers[0].style.width) > 8);
     assert.strictEqual(buttons(row).length, 1);
-    // the button is dropped by a re-render: the spacer goes with it
+    assert.strictEqual(spacersOf(row).length, 1);
+    assert.strictEqual(spacersOf(row)[0].parentElement, hidden);
+    assert.strictEqual(hidden.children.indexOf(spacersOf(row)[0]), 1, "after the mirror of Edited, like the button after the label");
+    assert.ok(parseInt(spacersOf(row)[0].style.width) > 8);
+    // the button is dropped by a re-render: the placeholder goes with it
     buttons(row)[0].remove();
     s.syncOriginalSpacer(row);
-    assert.strictEqual(row.all().filter((e) => e.className == "incognito-edit-spacer").length, 0);
+    assert.strictEqual(spacersOf(row).length, 0);
+});
+
+test("an unrecognised structure gets no placeholder and no error", () => {
+    const s = load();
+    const row = new El("div", { "data-id": "true_1@c.us_AAA" });
+    const meta = new El("div", { "data-testid": "msg-meta" }); row.appendChild(meta);
+    label(meta);
+    assert.doesNotThrow(() => s.scanForEditedLabels(row));
+    assert.strictEqual(buttons(row).length, 1);
+    assert.strictEqual(spacersOf(row).length, 0);
 });

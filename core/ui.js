@@ -528,17 +528,44 @@ function keepOneOriginalButton(holder, keep)
     originalButtonsOf(holder).forEach(function(button) { if (button !== keep) button.remove(); });
 }
 
-// WhatsApp reserves an invisible space at the end of the text for its own meta line (Edited, time, ticks) and lays the meta line
-// over it. Our button makes that line wider than the reserved space, so on a short message the meta wrapped and covered the text.
-// A spacer of the button's width, placed right before the meta line, makes the text leave room for it as well. One per message,
-// removed when the message has no button.
+// WhatsApp reserves room at the end of the text for the meta line (Edited, time, ticks): the meta line is a float pulled up into the
+// last text line, and the text block holds a HIDDEN copy of the meta items (visibility: hidden) that makes the last line leave
+// space for it. Our button is not in that copy, so the float covered the text on short messages. One hidden placeholder of the
+// button's width, placed in the hidden copy where the button is in the real meta, fixes that. Found without class names:
+// the ancestor of the meta line that sits beside the text block, and the outermost hidden element inside that text block.
+// One per message; removed with the button. Does nothing when the structure is not recognised.
+var TEXT_TESTID = "[data-testid='selectable-text']";
+
+function findHiddenMetaCopy(meta)
+{
+    var node = meta;
+    while (node.parentElement && !(node.parentElement.querySelector(TEXT_TESTID) && !node.querySelector(TEXT_TESTID))) node = node.parentElement;
+    var container = node.parentElement;
+    if (!container) return null;
+    var textBlock = Array.from(container.children).find(function(child) { return child !== node && child.querySelector(TEXT_TESTID); });
+    if (!textBlock) return null;
+    var found = null;
+    (function walk(element)
+    {
+        for (var i = 0; i < element.children.length && !found; i++)
+        {
+            var child = element.children[i];
+            if (window.getComputedStyle(child).visibility == "hidden") { found = child; return; }
+            walk(child);
+        }
+    })(textBlock);
+    return found;
+}
+
 function syncOriginalSpacer(holder)
 {
     if (!holder || !holder.querySelectorAll) return;
     var spacers = Array.from(holder.querySelectorAll(".incognito-edit-spacer"));
     var buttons = originalButtonsOf(holder);
     var meta = holder.querySelector("[data-testid='msg-meta']");
-    if (buttons.length == 0 || !meta || !meta.parentNode)
+    var copy = null;
+    try { copy = buttons.length > 0 && meta ? findHiddenMetaCopy(meta) : null; } catch (e) { copy = null; }
+    if (!copy)
     {
         spacers.forEach(function(spacer) { spacer.remove(); });
         return;
@@ -551,9 +578,17 @@ function syncOriginalSpacer(holder)
         spacer.className = "incognito-edit-spacer";
         spacer.setAttribute("aria-hidden", "true");
     }
-    if (spacer.nextSibling !== meta || spacer.parentNode !== meta.parentNode) meta.parentNode.insertBefore(spacer, meta);
+    // the same position as the button has among the items of the real meta line
+    var button = buttons[0];
+    var siblings = button.parentNode ? Array.from(button.parentNode.children) : [];
+    var index = Math.min(Math.max(siblings.indexOf(button), 0), copy.children.length);
+    if (spacer.parentNode !== copy || copy.children[index] !== spacer)
+    {
+        if (spacer.parentNode) spacer.remove();
+        copy.insertBefore(spacer, copy.children[index] || null);
+    }
     // button width plus its side margins (8px); a text-length estimate until it has been laid out
-    var width = buttons[0].offsetWidth || String(buttons[0].textContent || "").length * 6;
+    var width = button.offsetWidth || String(button.textContent || "").length * 6;
     spacer.style.width = (width + 8) + "px";
 }
 
