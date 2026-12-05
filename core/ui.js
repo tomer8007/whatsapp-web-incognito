@@ -1685,6 +1685,21 @@ function setOptionFromMenu(key, value)
 // The small popup of the incognito icon: the quick switches, ending with a "More…" button that opens the full settings.
 //
 var QUICK_SETTINGS_KEYS = ["readConfirmationsHook", "onlineUpdatesHook", "typingUpdatesHook", "saveDeletedMsgs"];
+// Fades a popup out (class wam-closing, 0.12s in styles.css) and removes it afterwards. The timeout makes sure it is always
+// removed, also when the animation never runs (hidden tab, reduced motion, a browser without the event).
+var CLOSE_ANIMATION_MS = 120;
+function removeWithCloseAnimation(element)
+{
+    var reduced = false;
+    try { reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) {}
+    if (reduced) { element.remove(); return; }
+    var removed = false;
+    function finish() { if (removed) return; removed = true; element.remove(); }
+    element.classList.add("wam-closing");
+    element.addEventListener("animationend", finish);
+    setTimeout(finish, CLOSE_ANIMATION_MS + 80);
+}
+
 var quickSettingsClose = null;
 
 // The icon keeps its pressed look (as WhatsApp's own nav items do) for as long as its popup is open
@@ -1755,7 +1770,7 @@ function openQuickSettings(anchor)
             quickSettingsClose = null;
             quickSettingsClosedAt = Date.now();
             setNavIconPressed(anchor, false);
-            pop.remove();
+            removeWithCloseAnimation(pop);
             document.removeEventListener("mousedown", outside, true);
             window.removeEventListener("keydown", onKeyDown, true);
             window.removeEventListener("keyup", onKeyUp, true);

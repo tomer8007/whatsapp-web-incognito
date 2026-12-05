@@ -1013,6 +1013,11 @@ body #main[data-incognito-noblur~="avatars"] header img
 .wam-popover[data-side="left"] .wam-popover-arrow { right: -7px; top: calc(var(--wam-arrow, 24px) - 6px); border-bottom: none; border-left: none; }
 .incognito-composer-button { margin-inline: 2px; }
 
+/* closing: a quick fade and slight shrink, the counterpart of the opening wam-pop (the element is removed afterwards) */
+@keyframes wam-pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.96); } }
+.wam-popover.wam-closing { animation: wam-pop-out 0.12s ease-in forwards; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .wam-popover, .wam-popover.wam-closing { animation: none; } }
+
 /* the small popup of the incognito icon: quick switches and a "More…" button */
 .wam-quick { padding: 8px; min-width: 300px; }
 .wam-quick-row
