@@ -42,7 +42,7 @@ test("Mark as read: a throwing sendSeen or a missing chat never breaks the handl
     await drainTimers(sandbox);
 });
 
-test("the Mark as read confirmation closes without waiting for a CSS animation to end", () => {
+test("the Mark as read confirmation uses SweetAlert's default animation and backdrop, as master", () => {
     const code = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "core", "ui.js"), "utf8");
-    assert.ok(/showClass: \{ popup: "", backdrop: "", icon: "" \},\s*hideClass: \{ popup: "", backdrop: "", icon: "" \}/.test(code));
+    assert.ok(!/showClass|hideClass/.test(code));
 });

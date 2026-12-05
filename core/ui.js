@@ -324,10 +324,6 @@ document.addEventListener('onMarkAsReadClick', function (e)
                     icon: "warning",
                     showCancelButton: true,
                     confirmButtonColor: "#DD6B55",
-                    // No CSS animation: SweetAlert removes the dialog only when the "animationend" event of its hide animation arrives,
-                    // and when that event never comes (it does not on some WhatsApp Web builds) the buttons seem to do nothing.
-                    showClass: { popup: "", backdrop: "", icon: "" },
-                    hideClass: { popup: "", backdrop: "", icon: "" },
                     cancelButtonText: t("common.cancel"),
                     confirmButtonText: t("markRead.confirm"),
                 }).then(result =>
