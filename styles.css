@@ -471,7 +471,6 @@ body #main[data-incognito-noblur~="avatars"] header img
   padding: 16px;
   box-sizing: border-box;
   background: rgba(11, 20, 26, 0.6);
-  animation: wam-fade 0.12s ease-out;
 }
 
 .wam-dialog
@@ -487,7 +486,6 @@ body #main[data-incognito-noblur~="avatars"] header img
   box-shadow: 0 12px 48px rgba(0, 0, 0, 0.45);
   overflow: hidden;
   outline: none;
-  animation: wam-pop 0.14s ease-out;
   font-size: 14.5px;
   line-height: 1.4;
 }
@@ -497,7 +495,6 @@ body #main[data-incognito-noblur~="avatars"] header img
 .wam-size-lg { max-width: 720px; }
 .wam-size-xl { max-width: min(900px, 92vw); height: min(86vh, 680px); }
 
-@keyframes wam-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes wam-pop { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
 
 .wam-header
@@ -777,7 +774,7 @@ body #main[data-incognito-noblur~="avatars"] header img
 
 @media (prefers-reduced-motion: reduce)
 {
-  .wam-backdrop, .wam-dialog, .wam-snack { animation: none; }
+  .wam-snack { animation: none; }
   .wam-switch-track, .wam-switch-track::after { transition: none; }
 }
 
@@ -977,7 +974,6 @@ body #main[data-incognito-noblur~="avatars"] header img
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
   font-family: "Roboto Variable", Roboto, "Helvetica Neue", Helvetica, Arial, sans-serif;
   font-size: 14.5px;
-  animation: wam-pop 0.12s ease-out;
 }
 .wam-popover-title { padding: 6px 10px 6px 10px; font-size: 13px; font-weight: 500; color: var(--WDS-content-deemphasized, var(--secondary, #667781)); }
 .wam-popover-note { padding: 0 10px 8px 10px; font-size: 12.5px; color: var(--WDS-accent, #21c063); }
@@ -1015,10 +1011,12 @@ body #main[data-incognito-noblur~="avatars"] header img
 .wam-popover[data-side="left"] .wam-popover-arrow { right: -7px; top: calc(var(--wam-arrow, 24px) - 6px); border-bottom: none; border-left: none; }
 .incognito-composer-button { margin-inline: 2px; }
 
-/* closing: a quick fade and slight shrink, the counterpart of the opening wam-pop (the element is removed afterwards) */
-@keyframes wam-pop-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.96); } }
-.wam-popover.wam-closing { animation: wam-pop-out 0.12s ease-in forwards; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .wam-popover, .wam-popover.wam-closing { animation: none; } }
+/* popups animate through Velocity (page world, see WAMotion in core/modal.js); a closing one lets clicks through until it is removed */
+.wam-closing { pointer-events: none; }
+.wam-popover[data-side="above"] { transform-origin: var(--wam-arrow, 24px) bottom; }
+.wam-popover[data-side="below"] { transform-origin: var(--wam-arrow, 24px) top; }
+.wam-popover[data-side="right"] { transform-origin: left var(--wam-arrow, 24px); }
+.wam-popover[data-side="left"] { transform-origin: right var(--wam-arrow, 24px); }
 
 /* the small popup of the incognito icon: quick switches and a "More…" button */
 .wam-quick { padding: 8px; min-width: 300px; }

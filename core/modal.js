@@ -13,6 +13,80 @@
 // element that had it, keystrokes inside a popup never reach WhatsApp's own shortcuts.
 //
 
+//
+// WAMotion (isolated world): animations of popups. Velocity only exists in the page world, so, as on master (onIncognitoOptionsOpened /
+// onIncognitoOptionsClosed), the isolated world sends a document event and core/injected_ui.js runs Velocity on the tagged element.
+// Opening is only an effect. Closing never waits for it: the caller has already released listeners and resolved results, the element
+// is removed when the page world reports the animation done, or by a timeout when it never does (Velocity missing, an error).
+//
+var WAMotion = (function()
+{
+    var counter = 0;
+    var pending = {};
+    var FALLBACK_MS = 250;
+
+    function reducedMotion()
+    {
+        try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); }
+        catch (e) { return false; }
+    }
+
+    function tag(element)
+    {
+        var id = element.getAttribute("data-wam-anim");
+        if (!id) { id = "wam-anim-" + (++counter); element.setAttribute("data-wam-anim", id); }
+        return id;
+    }
+
+    function notify(name, element, kind)
+    {
+        try { document.dispatchEvent(new CustomEvent(name, { detail: JSON.stringify({ id: tag(element), kind: kind }) })); }
+        catch (e) { /* the timeout still removes the element */ }
+    }
+
+    // kind: "quick" (the small popups: master's Drop animation) or "dialog" (backdrop fade + dialog scale)
+    function enter(element, kind)
+    {
+        if (reducedMotion()) return;
+        notify(kind == "dialog" ? "waIncognitoModalOpened" : "onIncognitoOptionsOpened", element, kind);
+    }
+
+    // done() runs exactly once: when the animation ended, after FALLBACK_MS, or at once with reduced motion
+    function leave(element, kind, done)
+    {
+        var finished = false;
+        var id = null;
+        function finish()
+        {
+            if (finished) return;
+            finished = true;
+            if (id) delete pending[id];
+            done();
+        }
+        element.classList.add("wam-closing"); // clicks pass through it meanwhile
+        if (reducedMotion()) { finish(); return; }
+        id = tag(element);
+        pending[id] = finish;
+        setTimeout(finish, FALLBACK_MS);
+        notify(kind == "dialog" ? "waIncognitoModalClosed" : "onIncognitoOptionsClosed", element, kind);
+    }
+
+    if (typeof document != "undefined" && document.addEventListener)
+    {
+        document.addEventListener("waIncognitoAnimationDone", function(e)
+        {
+            try
+            {
+                var id = JSON.parse(e.detail).id;
+                if (pending[id]) pending[id]();
+            }
+            catch (error) { /* ignore */ }
+        });
+    }
+
+    return { enter: enter, leave: leave, FALLBACK_MS: FALLBACK_MS };
+})();
+
 var WAModal = (function()
 {
     var stack = [];
@@ -169,7 +243,7 @@ var WAModal = (function()
             handle.closed = true;
             var index = stack.indexOf(handle);
             if (index > -1) stack.splice(index, 1);
-            backdrop.remove();
+            WAMotion.leave(backdrop, "dialog", function() { backdrop.remove(); });
             if (previousFocus && previousFocus.focus && document.contains(previousFocus))
             {
                 try { previousFocus.focus(); } catch (e) {}
@@ -200,6 +274,7 @@ var WAModal = (function()
 
         stack.push(handle);
         document.body.appendChild(backdrop);
+        WAMotion.enter(backdrop, "dialog");
         return handle;
     }
 

@@ -13,6 +13,60 @@ document.addEventListener('onMainUIReady', function (e)
     setTimeout(exposeWhatsAppAPI, 100);
 });
 
+//
+// Popup animations. Velocity only exists in this world, so the isolated world (core/modal.js, WAMotion) tags the element with
+// data-wam-anim and sends these events, as master does for its Drop menu (onIncognitoOptionsOpened / onIncognitoOptionsClosed).
+// When an "out" animation ends, waIncognitoAnimationDone lets the isolated world remove the element (it also has a timeout).
+//
+var WAM_EASING = [.1, .82, .25, 1];
+
+function wamAnimationTarget(e)
+{
+    var data = JSON.parse(e.detail);
+    if (!/^wam-anim-\d+$/.test(String(data.id))) return null;
+    var element = document.querySelector('[data-wam-anim="' + data.id + '"]');
+    return element ? { id: data.id, element: element } : null;
+}
+
+function wamAnimationDone(id)
+{
+    document.dispatchEvent(new CustomEvent("waIncognitoAnimationDone", { detail: JSON.stringify({ id: id }) }));
+}
+
+function wamAnimate(e, opening, isDialog)
+{
+    var target = null;
+    try
+    {
+        target = wamAnimationTarget(e);
+        if (!target) return;
+        var element = target.element;
+        if (isDialog)
+        {
+            // the backdrop fades, the dialog grows from the middle
+            var dialog = element.querySelector(".wam-dialog");
+            if (dialog) Velocity(dialog, opening ? { scale: [1, 0.9], opacity: [1, 0] } : { scale: [0.9, 1], opacity: [0, 1] }, { defaultDuration: 200, easing: WAM_EASING });
+            Velocity(element, opening ? { opacity: [1, 0] } : { opacity: [0, 1] },
+                     opening ? { defaultDuration: 200, easing: WAM_EASING } : { defaultDuration: 200, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
+        }
+        else
+        {
+            // exactly master's values
+            Velocity(element, opening ? { scale: [1, 0], opacity: [1, 0] } : { scale: [0, 1], opacity: [0, 1] },
+                     opening ? { defaultDuration: 100, easing: WAM_EASING } : { defaultDuration: 100, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
+        }
+    }
+    catch (exception)
+    {
+        // no Velocity or a failure: the isolated world removes the element by its own timeout
+    }
+}
+
+document.addEventListener("onIncognitoOptionsOpened", function(e) { wamAnimate(e, true, false); });
+document.addEventListener("onIncognitoOptionsClosed", function(e) { wamAnimate(e, false, false); });
+document.addEventListener("waIncognitoModalOpened", function(e) { wamAnimate(e, true, true); });
+document.addEventListener("waIncognitoModalClosed", function(e) { wamAnimate(e, false, true); });
+
 // the isolated world (ui.js) asks for the page-world half of the diagnostics
 document.addEventListener('waIncognitoDiagnosticsRequest', function (e)
 {

@@ -312,8 +312,7 @@ document.addEventListener('onMarkAsReadClick', function (e)
         {
             if (contactToggleFor(data.jid, "showReadWarning", options.showReadWarning))
             {
-                // SweetAlert, as on master (lib/sweetalert.min.js is a content script)
-                Swal.fire({
+                WAModal.fire({
                     title: t("markRead.title"),
                     text: data.unreadCount > 1 ? t("markRead.many", { name: data.formattedName, count: data.unreadCount }) : t("markRead.one", { name: data.formattedName }),
                     input: 'checkbox',
@@ -321,7 +320,6 @@ document.addEventListener('onMarkAsReadClick', function (e)
                     inputPlaceholder: t("markRead.dontShow"),
                     icon: "warning",
                     showCancelButton: true,
-                    confirmButtonColor: "#DD6B55",
                     cancelButtonText: t("common.cancel"),
                     confirmButtonText: t("markRead.confirm"),
                 }).then(result =>
@@ -951,7 +949,7 @@ function showHidetagPopover(anchor, info, onChoose, options)
     {
         if (closed) return;
         closed = true;
-        pop.remove();
+        WAMotion.leave(pop, "quick", function() { pop.remove(); });
         document.removeEventListener("mousedown", outside, true);
         window.removeEventListener("keydown", onKeyDown, true);
         window.removeEventListener("keyup", onKeyUp, true);
@@ -981,6 +979,7 @@ function showHidetagPopover(anchor, info, onChoose, options)
     pop.style.top = placed.top + "px";
     pop.setAttribute("data-side", placed.side);
     pop.style.setProperty("--wam-arrow", placed.arrow + "px");
+    WAMotion.enter(pop, "quick");
 
     function outside(e) { if (!pop.contains(e.target)) close(); }
     // WhatsApp swallows Escape on keydown, so keyup closes too. Either way the key stops here.
@@ -1752,21 +1751,6 @@ function setOptionFromMenu(key, value)
 // The small popup of the incognito icon: the quick switches, ending with a "More…" button that opens the full settings.
 //
 var QUICK_SETTINGS_KEYS = ["readConfirmationsHook", "onlineUpdatesHook", "typingUpdatesHook", "saveDeletedMsgs"];
-// Fades a popup out (class wam-closing, 0.12s in styles.css) and removes it afterwards. The timeout makes sure it is always
-// removed, also when the animation never runs (hidden tab, reduced motion, a browser without the event).
-var CLOSE_ANIMATION_MS = 120;
-function removeWithCloseAnimation(element)
-{
-    var reduced = false;
-    try { reduced = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) {}
-    if (reduced) { element.remove(); return; }
-    var removed = false;
-    function finish() { if (removed) return; removed = true; element.remove(); }
-    element.classList.add("wam-closing");
-    element.addEventListener("animationend", finish);
-    setTimeout(finish, CLOSE_ANIMATION_MS + 80);
-}
-
 var quickSettingsClose = null;
 
 // The icon keeps its pressed look (as WhatsApp's own nav items do) for as long as its popup is open
@@ -1837,7 +1821,7 @@ function openQuickSettings(anchor)
             quickSettingsClose = null;
             quickSettingsClosedAt = Date.now();
             setNavIconPressed(anchor, false);
-            removeWithCloseAnimation(pop);
+            WAMotion.leave(pop, "quick", function() { pop.remove(); });
             document.removeEventListener("mousedown", outside, true);
             window.removeEventListener("keydown", onKeyDown, true);
             window.removeEventListener("keyup", onKeyUp, true);
@@ -1858,6 +1842,7 @@ function openQuickSettings(anchor)
         pop.style.top = placed.top + "px";
         pop.setAttribute("data-side", placed.side);
         pop.style.setProperty("--wam-arrow", placed.arrow + "px");
+        WAMotion.enter(pop, "quick");
         pop.addEventListener("keydown", function(e) { e.stopPropagation(); }); // typing inside never reaches WhatsApp's shortcuts
         more.focus({ preventScroll: true });
     });
