@@ -40,3 +40,27 @@ test("every close path of the quick popup goes through close(), which animates o
     assert.ok(/function close\(\)[^}]*WAMotion\.leave\(pop, "quick"/s.test(popup));
     assert.ok(/WAMotion\.enter\(pop, "quick"\)/.test(popup));
 });
+
+test("a click while the previous popup is still fading out opens a new one at once; a click while it is open closes it", () => {
+    const start = code.indexOf("var quickSettingsPending");
+    const end = code.indexOf("function openQuickSettings");
+    const fnEnd = code.indexOf("\n}\n", end) + 3;
+    const sent = [];
+    const sandbox = { quickSettingsClose: null, setTimeout() {}, safeSendMessage: (message, cb) => { sent.push(cb); return true; } };
+    vm.createContext(sandbox);
+    vm.runInContext(code.slice(start, end) + code.slice(end, fnEnd) + "\nthis.open = openQuickSettings; this.state = () => ({ pending: quickSettingsPending });", sandbox);
+    // the old popup is closing: close() already released quickSettingsClose, so nothing blocks the click, however soon it comes
+    sandbox.open({});
+    assert.strictEqual(sent.length, 1, "opened (asked for the options) at once");
+    sandbox.open({});
+    assert.strictEqual(sent.length, 1, "a second click before the options arrived does not open a second popup");
+    // an open popup: the click closes it and opens nothing
+    let closed = 0;
+    sandbox.quickSettingsClose = () => { closed++; };
+    sandbox.open({});
+    assert.strictEqual(closed, 1);
+    assert.strictEqual(sent.length, 1);
+    // no time-based guard any more, and the hidetag popover ignores closing elements
+    assert.ok(!/quickSettingsClosedAt/.test(code));
+    assert.ok(code.includes('document.querySelector(".wam-popover:not(.wam-closing)")'));
+});

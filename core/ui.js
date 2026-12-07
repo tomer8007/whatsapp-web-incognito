@@ -924,7 +924,7 @@ var POPOVER_ICONS = {
 function showHidetagPopover(anchor, info, onChoose, options)
 {
     options = options || {};
-    var old = document.querySelector(".wam-popover");
+    var old = document.querySelector(".wam-popover:not(.wam-closing)"); // one that is fading out does not count
     if (old && old.__close) old.__close();
     var pop = document.createElement("div");
     pop.className = "wam-popover";
@@ -1759,16 +1759,22 @@ function setNavIconPressed(icon, pressed)
     if (!icon) return;
     icon.setAttribute("class", UIClassNames.MENU_ITEM_CLASS + (pressed ? " " + UIClassNames.MENU_ITEM_HIGHLIGHTED_CLASS + " active" : "") + " menu-item-incognito");
 }
-var quickSettingsClosedAt = 0;
+// true from the click until the popup exists (the options arrive asynchronously): a second click then must not open another one
+var quickSettingsPending = false;
 
 function openQuickSettings(anchor)
 {
-    // a click on the icon while the popup is open closes it (the outside press already did: do not reopen at once)
+    // a click on the icon while the popup is open closes it. Only an OPEN popup counts: one that is still fading out has
+    // already released quickSettingsClose, so the next click opens a new popup at once. (The press on the icon never closes
+    // the popup by itself, see outside() below, so there is nothing to debounce.)
     if (quickSettingsClose) { quickSettingsClose(); return; }
-    if (Date.now() - quickSettingsClosedAt < 300) return;
+    if (quickSettingsPending) return;
+    quickSettingsPending = true;
+    setTimeout(function() { quickSettingsPending = false; }, 3000); // never stuck when no answer comes
 
-    safeSendMessage({ name: "getOptions" }, function(options)
+    if (!safeSendMessage({ name: "getOptions" }, function(options)
     {
+        quickSettingsPending = false;
         options = options || {};
         var pop = document.createElement("div");
         pop.className = "wam-popover wam-quick";
@@ -1819,7 +1825,6 @@ function openQuickSettings(anchor)
             if (closed) return;
             closed = true;
             quickSettingsClose = null;
-            quickSettingsClosedAt = Date.now();
             setNavIconPressed(anchor, false);
             WAMotion.leave(pop, "quick", function() { pop.remove(); });
             document.removeEventListener("mousedown", outside, true);
@@ -1845,7 +1850,7 @@ function openQuickSettings(anchor)
         WAMotion.enter(pop, "quick");
         pop.addEventListener("keydown", function(e) { e.stopPropagation(); }); // typing inside never reaches WhatsApp's shortcuts
         more.focus({ preventScroll: true });
-    });
+    })) quickSettingsPending = false;
 }
 
 async function generateSVGElement(svgImagePath, clazz="", title="", size=24, role="")
