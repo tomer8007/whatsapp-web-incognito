@@ -52,7 +52,7 @@ test("closing removes the element when the page world reports the animation done
     const b = loadIsolated(false);
     let gone = 0;
     b.sandbox.WAMotion.leave(makeElement(), "dialog", () => gone++);
-    assert.ok(b.timers[0].ms >= 150 && b.timers[0].ms <= 400);
+    assert.ok(b.timers[0].ms >= 600, "longer than Velocity's 400 ms default, so it never cuts a running animation");
     b.timers[0].fn(); // the page world never answered (no Velocity)
     assert.strictEqual(gone, 1);
 });
@@ -108,12 +108,15 @@ test("page world: the small popups use exactly master's Velocity values, and rep
     assert.strictEqual(p.dispatched.filter((e) => e.type == "waIncognitoAnimationDone").length, 1);
 });
 
-test("page world: dialogs fade the backdrop and scale the dialog; out ends with the done event", () => {
+test("page world: dialogs fade the backdrop and the dialog in master's style (opacity only); out ends with the done event", () => {
     const p = loadPage(false);
     p.listeners["waIncognitoModalOpened"][0](detail("wam-anim-7"));
     assert.strictEqual(p.calls.length, 2);
     assert.strictEqual(p.calls[0].el, p.element.dialog);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(p.calls[0].props)), { opacity: [1, 0] });
     assert.deepStrictEqual(JSON.parse(JSON.stringify(p.calls[1].props)), { opacity: [1, 0] });
+    assert.strictEqual(p.calls[1].opts.defaultDuration, 100);
+    assert.deepStrictEqual(Array.from(p.calls[1].opts.easing), EASING);
     p.listeners["waIncognitoModalClosed"][0](detail("wam-anim-7"));
     assert.strictEqual(p.dispatched.filter((e) => e.type == "waIncognitoAnimationDone").length, 1);
 });
@@ -125,4 +128,17 @@ test("page world: unknown ids and a failing Velocity do nothing and never throw"
     const q = loadPage(false);
     q.listeners["onIncognitoOptionsOpened"][0](detail("wam-anim-99"));
     assert.strictEqual(q.calls.length, 0);
+});
+
+test("a popup opened while an old one still fades out is independent: its own id, and the old one is still removed by its own done event", () => {
+    const { sandbox, events, listeners } = loadIsolated(false);
+    const oldPop = makeElement(); const newPop = makeElement();
+    let oldRemoved = 0, newRemoved = 0;
+    sandbox.WAMotion.leave(oldPop, "quick", () => oldRemoved++);
+    sandbox.WAMotion.enter(newPop, "quick");
+    assert.notStrictEqual(oldPop.getAttribute("data-wam-anim"), newPop.getAttribute("data-wam-anim"));
+    assert.ok(oldPop.classList.contains("wam-closing") && !newPop.classList.contains("wam-closing"));
+    listeners["waIncognitoAnimationDone"]({ detail: JSON.stringify({ id: oldPop.getAttribute("data-wam-anim") }) });
+    assert.strictEqual(oldRemoved, 1);
+    assert.strictEqual(newRemoved, 0);
 });

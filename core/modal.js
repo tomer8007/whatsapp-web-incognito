@@ -23,7 +23,8 @@ var WAMotion = (function()
 {
     var counter = 0;
     var pending = {};
-    var FALLBACK_MS = 250;
+    // Velocity 2 (the bundled lib) ignores defaultDuration and runs 400 ms; the timeout must never cut a running animation
+    var FALLBACK_MS = 700;
 
     function reducedMotion()
     {

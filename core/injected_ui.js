@@ -43,11 +43,11 @@ function wamAnimate(e, opening, isDialog)
         var element = target.element;
         if (isDialog)
         {
-            // the backdrop fades, the dialog grows from the middle
+            // the same style as master's options menu: opacity only (the bundled Velocity 2 does not apply "scale" anyway)
             var dialog = element.querySelector(".wam-dialog");
-            if (dialog) Velocity(dialog, opening ? { scale: [1, 0.9], opacity: [1, 0] } : { scale: [0.9, 1], opacity: [0, 1] }, { defaultDuration: 200, easing: WAM_EASING });
-            Velocity(element, opening ? { opacity: [1, 0] } : { opacity: [0, 1] },
-                     opening ? { defaultDuration: 200, easing: WAM_EASING } : { defaultDuration: 200, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
+            var to = opening ? { opacity: [1, 0] } : { opacity: [0, 1] };
+            if (dialog) Velocity(dialog, to, { defaultDuration: 100, easing: WAM_EASING });
+            Velocity(element, to, opening ? { defaultDuration: 100, easing: WAM_EASING } : { defaultDuration: 100, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
         }
         else
         {
