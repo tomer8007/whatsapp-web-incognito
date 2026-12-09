@@ -205,6 +205,7 @@ I18N_DICT["en"] = {
     "receipt.blocked": "Read receipts were blocked.",
     "receipt.later": "Send later…",
     "receipt.markRead": "Mark as read",
+    "receipt.scheduled": "Scheduled…",
     "receipt.sending": "Sending read receipts in {n} seconds...",
     "restore.contact": "Restored contact card:",
     "restore.contactName": "Name: {name}",

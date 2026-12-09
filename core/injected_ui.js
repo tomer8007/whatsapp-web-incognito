@@ -149,6 +149,31 @@ document.addEventListener('onOptionsUpdate', function (e)
     }
 });
 
+// Chats with scheduled blue ticks (ui.js announces the jids whenever they change): their "Send later…" button reads "Scheduled…"
+var scheduledReceiptJids = [];
+
+function scheduleButtonLabel(chatJids)
+{
+    var scheduled = (chatJids || []).some(function(jid) { return scheduledReceiptJids.indexOf(jid) > -1; });
+    return t(scheduled ? "receipt.scheduled" : "receipt.later");
+}
+
+document.addEventListener("waIncognitoScheduledReceipts", function(e)
+{
+    try
+    {
+        scheduledReceiptJids = (JSON.parse(e.detail).jids || []).map(function(jid) { return normalizeJID(String(jid)); });
+        var buttons = document.getElementsByClassName("incognito-schedule-button");
+        for (var i = 0; i < buttons.length; i++)
+        {
+            var chatJids = [];
+            try { chatJids = JSON.parse(buttons[i].getAttribute("data-incognito-jids") || "[]"); } catch (parseError) { chatJids = []; }
+            buttons[i].textContent = scheduleButtonLabel(chatJids);
+        }
+    }
+    catch (exception) { console.warn("WAIncognito: could not update the scheduled receipts"); }
+});
+
 document.addEventListener('onReadConfirmationBlocked', async function (e)
 {
     var blockedJid = e.detail;
@@ -611,6 +636,10 @@ function markChatAsBlocked(chat)
         var scheduleReceiptButton = warningMessage.querySelector(".incognito-schedule-button");
         if (scheduleReceiptButton)
         {
+            var chatContext = buildChatMenuContext(chat);
+            var chatJids = chatContext ? chatContext.jids : [];
+            scheduleReceiptButton.setAttribute("data-incognito-jids", JSON.stringify(chatJids));
+            scheduleReceiptButton.textContent = scheduleButtonLabel(chatJids);
             scheduleReceiptButton.onclick = function ()
             {
                 document.dispatchEvent(new CustomEvent('onScheduleReceiptClick', { detail: JSON.stringify({ context: buildChatMenuContext(chat) }) }));

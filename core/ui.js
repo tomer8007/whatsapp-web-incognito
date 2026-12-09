@@ -28,7 +28,14 @@ var receiptScheduler = createReceiptScheduler({
     clearTimer: function(handle) { clearTimeout(handle); },
     store: createChromeListStore("scheduledReceipts"),
     send: function(jid) { document.dispatchEvent(new CustomEvent("sendReadConfirmationForJid", { detail: JSON.stringify({ jid: jid }) })); },
+    onChange: function(list) { announceScheduledReceipts(list); },
 });
+
+// The page world labels the "Send later…" button of the bar "Scheduled…" for chats that have scheduled blue ticks (jids only)
+function announceScheduledReceipts(list)
+{
+    document.dispatchEvent(new CustomEvent("waIncognitoScheduledReceipts", { detail: JSON.stringify({ jids: (list || []).map(function(item) { return item.jid; }) }) }));
+}
 var receiptSchedulerRestored = false;
 var sendTextResponses = createResponseRouter(document, "onSendTextResult", 35000);
 var sendScheduler = createSendScheduler({
@@ -80,6 +87,7 @@ document.addEventListener("waIncognitoPageReady", function()
     {
         safeSendMessage({ name: "getOptions" }, function(options) { if (options) document.dispatchEvent(new CustomEvent("onOptionsUpdate", { detail: JSON.stringify(options) })); });
         loadAndPushContactRules();
+        announceScheduledReceipts(receiptScheduler.list());
     }
     catch (exception) { /* the next push (UI ready) still happens */ }
 });

@@ -726,7 +726,8 @@ function openSettingsDialog(initial)
         return list;
     }
 
-    function scheduledRow(title, detail, onCancel)
+    // emptyText: shown in place of the list when Cancel removes its last row (as on open, see listBlock)
+    function scheduledRow(title, detail, onCancel, emptyText)
     {
         var row = make("div", "wam-row wam-row-static");
         var iconBox = make("span", "wam-row-icon");
@@ -736,7 +737,16 @@ function openSettingsDialog(initial)
         if (detail) text.appendChild(make("span", "wam-row-desc", detail));
         var cancel = make("button", "wam-btn wam-btn-secondary wam-btn-small", t("common.cancel"));
         cancel.type = "button";
-        cancel.addEventListener("click", function() { cancel.disabled = true; onCancel().then(function() { row.remove(); }); });
+        cancel.addEventListener("click", function()
+        {
+            cancel.disabled = true;
+            onCancel().then(function()
+            {
+                var list = row.parentNode;
+                row.remove();
+                if (list && emptyText && !list.querySelector(".wam-row")) list.appendChild(make("p", "wam-note", emptyText));
+            });
+        });
         row.appendChild(iconBox);
         row.appendChild(text);
         row.appendChild(cancel);
@@ -750,7 +760,7 @@ function openSettingsDialog(initial)
         var list = make("div", "wam-list");
         items.forEach(function(item)
         {
-            var row = scheduledRow(chatLabel(item), t("sched.sentAt", { time: formatEditTime(item.dueAt) }), function() { return receiptScheduler.cancel(item.jid); });
+            var row = scheduledRow(chatLabel(item), t("sched.sentAt", { time: formatEditTime(item.dueAt) }), function() { return receiptScheduler.cancel(item.jid); }, t("sched.noReceipts"));
             list.appendChild(row);
             // items scheduled before names were stored: ask the page world, keep the digits when it does not know
             if (!item.name && typeof requestChatName == "function")
@@ -774,7 +784,7 @@ function openSettingsDialog(initial)
         {
             var status = item.status == "error" ? " " + t("sched.error", { error: userErrorText(item.error) }) : (item.status == "overdue" ? " " + t("sched.overdueTag") : "");
             var preview = item.text.length > 70 ? item.text.slice(0, 70) + "…" : item.text;
-            list.appendChild(scheduledRow(chatLabel(item) + " · " + formatEditTime(item.dueAt), preview + status, function() { return sendScheduler.cancel(item.id); }));
+            list.appendChild(scheduledRow(chatLabel(item) + " · " + formatEditTime(item.dueAt), preview + status, function() { return sendScheduler.cancel(item.id); }, t("sched.noMessages")));
         });
         return list;
     }

@@ -34,7 +34,16 @@ function createReceiptScheduler(deps)
         return copy;
     }
 
-    function persist() { return deps.store.set(items); }
+    // persists, then tells the optional deps.onChange(list) that the set of scheduled receipts changed
+    async function persist()
+    {
+        await deps.store.set(items);
+        if (deps.onChange)
+        {
+            try { deps.onChange(items.map(plain)); }
+            catch (e) { console.warn("WAIncognito: scheduled receipts change notification failed"); }
+        }
+    }
 
     function disarm(jid)
     {
