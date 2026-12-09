@@ -3,7 +3,7 @@
 // Opt-in (option hidetagEnabled). The shape was found on the live build (2.3000.x): WhatsApp's own text sender takes
 //   WAWebSendTextMsgChatAction.sendTextMsgToChat(chat, text, { mentionedJidList: [wid...], groupMentions: [] })
 // (the same option keys the message editor uses) and createTextMsgData(chat, text, options) builds the message without sending it.
-// Pure builders first (unit-tested), live wiring below.
+// Pure builders first, live wiring below.
 //
 
 var HIDETAG_BIG_GROUP = 256; // above this the UI warns: that is a lot of notifications

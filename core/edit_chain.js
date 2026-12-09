@@ -1,6 +1,6 @@
 //
 // Edit history chain (isolated world). Turns the stored edit records of one message into a clean list of versions:
-// Version 1 (original) -> Version 2 -> ... -> current. Pure, unit-tested.
+// Version 1 (original) -> Version 2 -> ... -> current. Pure.
 //   records: [{ts, original, newText}] (any order)  ->  [{n, text, replacedAt: ms | null, current: bool}]
 //
 

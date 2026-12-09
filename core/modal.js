@@ -96,7 +96,7 @@ var WAModal = (function()
 
     var SIZES = { sm: 420, md: 560, lg: 720, xl: 900 };
 
-    // index of the element that gets focus after Tab / Shift+Tab, wrapping around. Pure, unit-tested.
+    // index of the element that gets focus after Tab / Shift+Tab, wrapping around. Pure.
     function nextFocusIndex(count, current, backwards)
     {
         if (count <= 0) return -1;

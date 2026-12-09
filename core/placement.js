@@ -1,6 +1,6 @@
 //
 // Placement helpers (isolated world, pure): where a small popover goes next to an element, and how much a clipped menu has to grow.
-// Rects are {left, top, right, bottom, width, height} (DOMRect-like). Unit-tested.
+// Rects are {left, top, right, bottom, width, height} (DOMRect-like).
 //
 
 function clampNumber(value, low, high)

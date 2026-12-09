@@ -1,7 +1,7 @@
 //
 // The main popup (isolated world): opened by the incognito icon in WhatsApp's left navigation.
 // A left list of categories and a content panel (one column on narrow screens). Built on WAModal (core/modal.js).
-// The data (SETTINGS_CATEGORIES) is plain and unit-tested: every option of core/options_schema.js is in exactly one category.
+// The data (SETTINGS_CATEGORIES) is plain: every option of core/options_schema.js is in exactly one category.
 // The functions called at click time (setOptionFromMenu, ...) are defined in core/ui.js.
 //
 
@@ -255,7 +255,7 @@ var settingsActions = {
 var settingsHandle = null;
 
 // Where the dialog opens. initial: nothing, a category id, or {category, contact}. A contact always opens its detail page inside
-// "contacts"; everything else opens a category list page. -> {category, contact}. Pure, unit-tested.
+// "contacts"; everything else opens a category list page. -> {category, contact}. Pure.
 function resolveSettingsRoute(initial, defaultCategory)
 {
     if (initial && typeof initial == "object")
