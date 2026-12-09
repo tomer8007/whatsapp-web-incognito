@@ -159,19 +159,27 @@ function answerWithMessageID(request, reply, build)
 }
 
 // The name of the chat with this jid (pn or lid), "" when the chat or its name is not known: for the scheduled blue ticks.
-//   waIncognitoChatNameRequest {messageID, jid} -> waIncognitoChatNameResult {messageID, name}
+//   waIncognitoChatNameRequest {messageID, jid} -> waIncognitoChatNameResult {messageID, name, jids}
+// (jids: the normalized pn and lid forms of the chat, for resetting per-contact rules under every form)
 document.addEventListener("waIncognitoChatNameRequest", async function(e)
 {
     var messageID = null;
     var name = "";
+    var jids = [];
     try
     {
         var data = JSON.parse(e.detail);
         messageID = data.messageID;
-        if (data.jid) name = chatNameOrEmpty(await getChatByJID(String(data.jid)) || {});
+        if (data.jid)
+        {
+            var chat = await getChatByJID(String(data.jid));
+            name = chatNameOrEmpty(chat || {});
+            var context = buildChatMenuContext(chat);
+            if (context) jids = context.jids;
+        }
     }
     catch (exception) { name = ""; }
-    document.dispatchEvent(new CustomEvent("waIncognitoChatNameResult", { detail: JSON.stringify({ messageID: messageID, name: name }) }));
+    document.dispatchEvent(new CustomEvent("waIncognitoChatNameResult", { detail: JSON.stringify({ messageID: messageID, name: name, jids: jids }) }));
 });
 
 answerWithMessageID("waIncognitoChatsRequest", "waIncognitoChatsResult", function() { return { chats: listChatContexts() }; });

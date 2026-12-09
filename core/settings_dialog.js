@@ -760,7 +760,14 @@ function openSettingsDialog(initial)
         var list = make("div", "wam-list");
         items.forEach(function(item)
         {
-            var row = scheduledRow(chatLabel(item), t("sched.sentAt", { time: formatEditTime(item.dueAt) }), function() { return receiptScheduler.cancel(item.jid); }, t("sched.noReceipts"));
+            var row = scheduledRow(chatLabel(item), t("sched.sentAt", { time: formatEditTime(item.dueAt) }), function()
+            {
+                return receiptScheduler.cancel(item.jid).then(function()
+                {
+                    // the user's own cancel of an automatic tick: the contact's autoSchedule rule is off again
+                    if (item.auto && typeof resetAutoScheduleForJid == "function") resetAutoScheduleForJid(item.jid);
+                });
+            }, t("sched.noReceipts"));
             list.appendChild(row);
             // items scheduled before names were stored: ask the page world, keep the digits when it does not know
             if (!item.name && typeof requestChatName == "function")

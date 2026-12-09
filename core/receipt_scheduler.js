@@ -23,7 +23,7 @@ function createChromeListStore(key)
 
 function createReceiptScheduler(deps)
 {
-    var items = [];          // [{jid, dueAt, name?}] (name: the contact's display name, optional; older items have none)
+    var items = [];          // [{jid, dueAt, name?, auto?}] (name: the contact's display name, optional; older items have none)
     var handles = new Map(); // jid -> timer handle
 
     // a plain copy with the name only when there is one
@@ -31,6 +31,7 @@ function createReceiptScheduler(deps)
     {
         var copy = { jid: item.jid, dueAt: item.dueAt };
         if (typeof item.name == "string" && item.name.trim() != "") copy.name = item.name;
+        if (item.auto === true) copy.auto = true; // created by the contact's autoSchedule rule, not by the user
         return copy;
     }
 
@@ -75,10 +76,11 @@ function createReceiptScheduler(deps)
     }
 
     return {
-        schedule: async function(jid, dueAt, name)
+        // options.auto === true marks a tick made by the autoSchedule rule (a manual one has no flag)
+        schedule: async function(jid, dueAt, name, options)
         {
             removeItem(jid);
-            items.push(plain({ jid: jid, dueAt: dueAt, name: name }));
+            items.push(plain({ jid: jid, dueAt: dueAt, name: name, auto: !!options && options.auto === true }));
             arm(items[items.length - 1]);
             await persist();
         },

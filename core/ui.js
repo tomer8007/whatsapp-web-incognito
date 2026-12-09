@@ -858,10 +858,30 @@ function requestFromPageWorld(router, requestName, prefix, fallback, extra, time
 
 // The display name of the chat with this jid, "" when the page world does not know it or does not answer in time
 var chatNameResponses = createResponseRouter(document, "waIncognitoChatNameResult", 2000);
+function requestChatIdentity(jid)
+{
+    return requestFromPageWorld(chatNameResponses, "waIncognitoChatNameRequest", "name", { name: "", jids: [] }, { jid: jid }, 1500);
+}
+
 function requestChatName(jid)
 {
-    return requestFromPageWorld(chatNameResponses, "waIncognitoChatNameRequest", "name", { name: "" }, { jid: jid }, 1500)
-        .then(function(data) { return data && typeof data.name == "string" ? data.name : ""; });
+    return requestChatIdentity(jid).then(function(data) { return data && typeof data.name == "string" ? data.name : ""; });
+}
+
+// The user took over an automatic blue tick (cancelled or replaced it): the contact's autoSchedule rule goes back to its default,
+// under every form of the contact's jid (the item only knows one). Best effort, never throws.
+async function resetAutoScheduleForJid(jid)
+{
+    try
+    {
+        var forms = [];
+        function add(other) { var form = normalizeRuleJid(other); if (form && forms.indexOf(form) == -1) forms.push(form); }
+        jidCandidates(jid, null).forEach(add);
+        try { var identity = await requestChatIdentity(jid); ((identity && identity.jids) || []).forEach(add); }
+        catch (lookupError) { /* the item's own forms are enough then */ }
+        await setContactRuleForContext({ jids: forms }, "autoSchedule", "default");
+    }
+    catch (exception) { console.warn("WAIncognito: could not reset the automatic blue tick rule"); }
 }
 
 function requestChatContexts()
@@ -1593,7 +1613,7 @@ document.addEventListener("onReadConfirmationBlocked", function(e)
         // the name only makes the list readable: scheduling never waits longer than the short lookup, and works without it
         requestChatName(jid).catch(function() { return ""; }).then(function(name)
         {
-            if (!isScheduled()) receiptScheduler.schedule(jid, dueAt, name);
+            if (!isScheduled()) receiptScheduler.schedule(jid, dueAt, name, { auto: true });
         }).catch(function() { console.warn("WAIncognito: could not auto-schedule the blue ticks"); });
     }
     catch (exception) { console.warn("WAIncognito: could not auto-schedule the blue ticks"); }
@@ -1714,7 +1734,15 @@ async function openScheduleMessageModal(context, mode)
             popup.addEventListener("click", async function(e)
             {
                 var rcptButton = e.target.closest ? e.target.closest("[data-rcpt-cancel]") : null;
-                if (rcptButton) { await receiptScheduler.cancel(rcptButton.dataset.rcptCancel); rcptButton.parentElement.remove(); return; }
+                if (rcptButton)
+                {
+                    var cancelJid = rcptButton.dataset.rcptCancel;
+                    var wasAuto = receiptScheduler.list().some(function(item) { return item.jid == cancelJid && item.auto; });
+                    await receiptScheduler.cancel(cancelJid);
+                    if (wasAuto) resetAutoScheduleForJid(cancelJid); // the user's own cancel: the rule is off again
+                    rcptButton.parentElement.remove();
+                    return;
+                }
                 var button = e.target.closest ? e.target.closest("[data-sched-cancel]") : null;
                 if (!button) return;
                 await sendScheduler.cancel(button.dataset.schedCancel);
@@ -1734,7 +1762,15 @@ async function openScheduleMessageModal(context, mode)
     }).then(async function(result)
     {
         if (!result.isConfirmed) return;
-        if (result.value.onlyTicks) await receiptScheduler.schedule(context.primaryJid, result.value.dueAt, context.name);
+        if (result.value.onlyTicks)
+        {
+            // taking over an automatic tick: it becomes a manual one (the same contact keeps one tick) and the rule is off again
+            var autoTicks = receiptScheduler.list().filter(function(item) { return item.auto && context.jids.indexOf(item.jid) > -1; });
+            for (var k = 0; k < autoTicks.length; k++)
+                if (autoTicks[k].jid != context.primaryJid) await receiptScheduler.cancel(autoTicks[k].jid);
+            await receiptScheduler.schedule(context.primaryJid, result.value.dueAt, context.name);
+            if (autoTicks.length > 0) await setContactRuleForContext(context, "autoSchedule", "default").catch(function() { console.warn("WAIncognito: could not reset the automatic blue tick rule"); });
+        }
         else await sendScheduler.add(context.primaryJid, result.value.text, result.value.dueAt, context.name, { alsoReceipt: result.value.alsoReceipt });
         showScheduleToast(t("sched.done", { time: formatEditTime(result.value.dueAt) }), "success");
     });
