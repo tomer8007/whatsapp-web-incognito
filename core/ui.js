@@ -36,6 +36,21 @@ function announceScheduledReceipts(list)
 {
     document.dispatchEvent(new CustomEvent("waIncognitoScheduledReceipts", { detail: JSON.stringify({ jids: (list || []).map(function(item) { return item.jid; }) }) }));
 }
+// Read receipts of a chat were really sent (page world): its scheduled blue ticks are cancelled. cancel() persists and announces
+// the change, so the bar button and Settings update. A tick that fired itself is already gone: nothing matches then.
+document.addEventListener("waIncognitoReceiptsSent", function(e)
+{
+    try
+    {
+        var sent = (JSON.parse(e.detail).jids || []).map(normalizeRuleJid);
+        receiptScheduler.list().filter(function(item) { return sent.indexOf(normalizeRuleJid(item.jid)) > -1; }).forEach(function(item)
+        {
+            receiptScheduler.cancel(item.jid).catch(function() { console.warn("WAIncognito: could not cancel a scheduled read receipt"); });
+        });
+    }
+    catch (exception) { console.warn("WAIncognito: could not handle the sent read receipts"); }
+});
+
 var receiptSchedulerRestored = false;
 var sendTextResponses = createResponseRouter(document, "onSendTextResult", 35000);
 var sendScheduler = createSendScheduler({

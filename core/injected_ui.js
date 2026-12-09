@@ -272,6 +272,19 @@ document.addEventListener('onDropdownOpened', function (e)
     }
 });
 
+// Tells the isolated world (ui.js) that the read receipts of a chat were sent, with every normalized jid form of the chat (pn and lid)
+function announceReceiptsSent(chat, jid)
+{
+    try
+    {
+        var jids = [normalizeJID(String(jid))];
+        var context = buildChatMenuContext(chat);
+        if (context) context.jids.forEach(function(other) { if (jids.indexOf(other) == -1) jids.push(other); });
+        document.dispatchEvent(new CustomEvent("waIncognitoReceiptsSent", { detail: JSON.stringify({ jids: jids }) }));
+    }
+    catch (exception) { console.warn("WAIncognito: could not announce the sent read receipts"); }
+}
+
 document.addEventListener('sendReadConfirmation', async function (e)
 {
     var data = JSON.parse(e.detail);
@@ -287,6 +300,7 @@ document.addEventListener('sendReadConfirmation', async function (e)
     
     // sendSeen must be called right here, before the unread counter is lowered below: it only sends a receipt for chats that
     // still have unread messages. (A throw becomes a rejected promise; nothing after this depends on the send result.)
+    var hadUnread = !!(chat && chat.unreadCount > 0); // without unread messages sendSeen sends nothing
     var seenPromise;
     try { seenPromise = Promise.resolve(WhatsAppAPI.Seen.sendSeen(chatContainer)); }
     catch (exception) { seenPromise = Promise.reject(exception); }
@@ -302,6 +316,8 @@ document.addEventListener('sendReadConfirmation', async function (e)
         {
             delete blockedChats[data.jid];
         }
+        // the receipts of this chat went out: its scheduled blue ticks (isolated world) are not needed any more
+        if (hadUnread) announceReceiptsSent(chat, data.jid);
     }).catch(function() { console.warn("WAIncognito: sending the read receipt failed"); });
 
     if (chat) chat.unreadCount -= data.unreadCount;
