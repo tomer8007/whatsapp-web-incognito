@@ -1,6 +1,6 @@
 //
 // The single source of truth for every option.
-// Shared by background.js (importScripts), the isolated world (menu), the page world (defaults) and tests.
+// Shared by background.js (importScripts), the isolated world (menu), the page world (defaults) and any plain script that loads it.
 //
 
 // { key, type: "bool"|"number"|"enum", default, choices? }

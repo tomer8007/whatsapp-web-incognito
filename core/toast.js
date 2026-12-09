@@ -52,7 +52,7 @@ function isAnyBlurEnabled(options)
 }
 
 //
-// DOM wiring (only in the real extension, not in tests)
+// DOM wiring (only runs in the real extension)
 //
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id)
 {

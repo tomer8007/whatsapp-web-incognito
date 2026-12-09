@@ -73,7 +73,7 @@ function resolveEditOriginal(recalled, fromModel)
 }
 
 // Polls `readBody()` until it returns a text different from `before`, for up to `maxMs`. -> the new text, or null.
-// `sleep(ms)` is injectable so tests do not wait.
+// `sleep(ms)` is injectable so the delay can be replaced.
 async function waitForBodyChange(readBody, before, poll)
 {
     var intervalMs = poll.intervalMs, maxMs = poll.maxMs;

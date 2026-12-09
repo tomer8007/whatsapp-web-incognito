@@ -1,5 +1,5 @@
 //
-// Per-contact rules (page world and isolated world; also loaded by tests and by background.js through importScripts).
+// Per-contact rules (page world and isolated world; also loaded by background.js through importScripts).
 // Storage (chrome.storage.local["contactRules"]): {normalizedJid: {key: value}}. Missing key = follow the global setting.
 // Rules are stored under every known form of the JID (PN and LID), so either form finds them.
 //

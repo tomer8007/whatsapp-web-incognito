@@ -5,7 +5,7 @@
 
 
 // What each blur option targets.
-// `selector` is what the diagnostics count; every entry of `selectors` must appear in styles.css (a test checks it).
+// `selector` is what the diagnostics count; every entry of `selectors` must appear in styles.css.
 // Verified against the live DOM (2.3000.x): data-testid / role hooks only, no atomic class names.
 var PRIVACY_BLUR_TARGETS = {
     blurChatList: { cls: "incognito-blur-chatlist", selector: '#pane-side [data-testid="cell-frame-title"]',
@@ -29,7 +29,7 @@ function blurClassesFor(options)
 }
 
 //
-// DOM wiring (only in the real extension, not in tests)
+// DOM wiring (only runs in the real extension)
 //
 if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id)
 {
