@@ -96,3 +96,28 @@ test("resolveScheduleChoice: relative choices and a specific time of day", () =>
     assert.strictEqual(resolveScheduleChoice("time", now, ""), null);
     assert.strictEqual(resolveScheduleChoice("bogus", now), null);
 });
+
+test("schedule stores an optional contact name, list returns it, and persisted names survive a restore", async () => {
+    const t = setup();
+    await t.scheduler.schedule("1@c.us", 5000, "Budi");
+    await t.scheduler.schedule("2@c.us", 6000);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(t.scheduler.list())), [{ jid: "1@c.us", dueAt: 5000, name: "Budi" }, { jid: "2@c.us", dueAt: 6000 }]);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(t.state.items)), [{ jid: "1@c.us", dueAt: 5000, name: "Budi" }, { jid: "2@c.us", dueAt: 6000 }]);
+    const again = setup(t.state.items);
+    await again.scheduler.restore();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(again.scheduler.list())), [{ jid: "1@c.us", dueAt: 5000, name: "Budi" }, { jid: "2@c.us", dueAt: 6000 }]);
+});
+
+test("items persisted before names existed still load, are armed and fire", async () => {
+    const t = setup([{ jid: "9@c.us", dueAt: 4000 }]);
+    await t.scheduler.restore();
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(t.scheduler.list())), [{ jid: "9@c.us", dueAt: 4000 }]);
+    await t.advance(3000);
+    assert.deepStrictEqual([...t.sent], ["9@c.us"]);
+});
+
+test("a blank name is not stored", async () => {
+    const t = setup();
+    await t.scheduler.schedule("1@c.us", 5000, "   ");
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(t.scheduler.list())), [{ jid: "1@c.us", dueAt: 5000 }]);
+});

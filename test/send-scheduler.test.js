@@ -241,7 +241,7 @@ test("ui.js: one Send later dialog serves the receipt warning and both menu entr
     assert.ok(/onScheduleReceiptClick[\s\S]*openScheduleMessageModal\(data\.context, "ticks"\)/.test(code));
     assert.ok(/menu\.scheduleReceipt[\s\S]*openScheduleMessageModal\(context, "ticks"\)/.test(code));
     assert.ok(/menu\.scheduleMessage[\s\S]*openScheduleMessageModal\(context, "message"\)/.test(code));
-    assert.ok(/receiptScheduler\.schedule\(context\.primaryJid, result\.value\.dueAt\)/.test(code));
+    assert.ok(/receiptScheduler\.schedule\(context\.primaryJid, result\.value\.dueAt, context\.name\)/.test(code));
     assert.ok(/alsoReceipt: result\.value\.alsoReceipt/.test(code));
     assert.ok(/resolveSendLaterPreset\(choice, Date\.now\(\)\)/.test(code));
     assert.ok(/onSent: function\(item\)/.test(code));

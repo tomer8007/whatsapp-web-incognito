@@ -123,6 +123,15 @@ function settingsSchemaEntry(key)
     return typeof getOptionSchemaEntry == "function" ? getOptionSchemaEntry(key) : null;
 }
 
+// the label of a scheduled item: the contact name, else the JID digits, else a translated word. Never empty.
+function chatLabel(item)
+{
+    var name = item && typeof item.name == "string" ? item.name.trim() : "";
+    if (name) return name;
+    var digits = item && item.jid ? String(item.jid).split("@")[0] : "";
+    return digits || t("sched.chat");
+}
+
 function settingsIconSVG(name)
 {
     return '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (SETTINGS_ICONS[name] || "") + '</svg>';
@@ -734,11 +743,6 @@ function openSettingsDialog(initial)
         return row;
     }
 
-    function chatLabel(item)
-    {
-        return item.name || (item.jid ? String(item.jid).split("@")[0] : t("sched.chat"));
-    }
-
     function renderScheduledReceipts()
     {
         var items = receiptScheduler.list();
@@ -746,7 +750,17 @@ function openSettingsDialog(initial)
         var list = make("div", "wam-list");
         items.forEach(function(item)
         {
-            list.appendChild(scheduledRow(chatLabel(item), t("sched.sentAt", { time: formatEditTime(item.dueAt) }), function() { return receiptScheduler.cancel(item.jid); }));
+            var row = scheduledRow(chatLabel(item), t("sched.sentAt", { time: formatEditTime(item.dueAt) }), function() { return receiptScheduler.cancel(item.jid); });
+            list.appendChild(row);
+            // items scheduled before names were stored: ask the page world, keep the digits when it does not know
+            if (!item.name && typeof requestChatName == "function")
+            {
+                requestChatName(item.jid).then(function(name)
+                {
+                    var label = row.querySelector(".wam-row-label");
+                    if (name && label) label.textContent = name;
+                }).catch(function() {});
+            }
         });
         return list;
     }

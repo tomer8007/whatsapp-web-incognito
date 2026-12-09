@@ -833,6 +833,14 @@ function requestFromPageWorld(router, requestName, prefix, fallback, extra, time
     });
 }
 
+// The display name of the chat with this jid, "" when the page world does not know it or does not answer in time
+var chatNameResponses = createResponseRouter(document, "waIncognitoChatNameResult", 2000);
+function requestChatName(jid)
+{
+    return requestFromPageWorld(chatNameResponses, "waIncognitoChatNameRequest", "name", { name: "" }, { jid: jid }, 1500)
+        .then(function(data) { return data && typeof data.name == "string" ? data.name : ""; });
+}
+
 function requestChatContexts()
 {
     return requestFromPageWorld(chatsResponses, "waIncognitoChatsRequest", "chats", { chats: [] }).then(function(data) { return data.chats || []; });
@@ -1556,8 +1564,14 @@ document.addEventListener("onReadConfirmationBlocked", function(e)
         var minutes = Number(resolveChoice(contactRules, jidCandidates(jid, null), "autoSchedule", 0));
         if (!(minutes > 0)) return;
         var candidates = jidCandidates(jid, null);
-        var already = receiptScheduler.list().some(function(item) { return candidates.indexOf(item.jid) > -1; });
-        if (!already) receiptScheduler.schedule(jid, Date.now() + minutes * 60 * 1000);
+        var isScheduled = function() { return receiptScheduler.list().some(function(item) { return candidates.indexOf(item.jid) > -1; }); };
+        if (isScheduled()) return;
+        var dueAt = Date.now() + minutes * 60 * 1000;
+        // the name only makes the list readable: scheduling never waits longer than the short lookup, and works without it
+        requestChatName(jid).catch(function() { return ""; }).then(function(name)
+        {
+            if (!isScheduled()) receiptScheduler.schedule(jid, dueAt, name);
+        }).catch(function() { console.warn("WAIncognito: could not auto-schedule the blue ticks"); });
     }
     catch (exception) { console.warn("WAIncognito: could not auto-schedule the blue ticks"); }
 });
@@ -1697,7 +1711,7 @@ async function openScheduleMessageModal(context, mode)
     }).then(async function(result)
     {
         if (!result.isConfirmed) return;
-        if (result.value.onlyTicks) await receiptScheduler.schedule(context.primaryJid, result.value.dueAt);
+        if (result.value.onlyTicks) await receiptScheduler.schedule(context.primaryJid, result.value.dueAt, context.name);
         else await sendScheduler.add(context.primaryJid, result.value.text, result.value.dueAt, context.name, { alsoReceipt: result.value.alsoReceipt });
         showScheduleToast(t("sched.done", { time: formatEditTime(result.value.dueAt) }), "success");
     });

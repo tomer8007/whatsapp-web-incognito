@@ -23,8 +23,16 @@ function createChromeListStore(key)
 
 function createReceiptScheduler(deps)
 {
-    var items = [];          // [{jid, dueAt}]
+    var items = [];          // [{jid, dueAt, name?}] (name: the contact's display name, optional; older items have none)
     var handles = new Map(); // jid -> timer handle
+
+    // a plain copy with the name only when there is one
+    function plain(item)
+    {
+        var copy = { jid: item.jid, dueAt: item.dueAt };
+        if (typeof item.name == "string" && item.name.trim() != "") copy.name = item.name;
+        return copy;
+    }
 
     function persist() { return deps.store.set(items); }
 
@@ -58,10 +66,10 @@ function createReceiptScheduler(deps)
     }
 
     return {
-        schedule: async function(jid, dueAt)
+        schedule: async function(jid, dueAt, name)
         {
             removeItem(jid);
-            items.push({ jid: jid, dueAt: dueAt });
+            items.push(plain({ jid: jid, dueAt: dueAt, name: name }));
             arm(items[items.length - 1]);
             await persist();
         },
@@ -75,7 +83,7 @@ function createReceiptScheduler(deps)
 
         list: function()
         {
-            return items.map(function(item) { return { jid: item.jid, dueAt: item.dueAt }; });
+            return items.map(plain);
         },
 
         // overdue items are sent immediately, the others are armed again
@@ -90,7 +98,7 @@ function createReceiptScheduler(deps)
             stored.forEach(function(item)
             {
                 if (item.dueAt <= deps.now()) overdue.push(item.jid);
-                else { items.push({ jid: item.jid, dueAt: item.dueAt }); arm(items[items.length - 1]); }
+                else { items.push(plain(item)); arm(items[items.length - 1]); }
             });
             await persist();
             overdue.forEach(function(jid)

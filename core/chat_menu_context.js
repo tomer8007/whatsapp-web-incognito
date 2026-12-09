@@ -49,9 +49,9 @@ function contactNameFromCollection(wid)
     catch (e) { return ""; }
 }
 
-// A name for the list: the chat's own, else the contact book (by the chat id, then the PN/LID counterpart),
-// else the phone number of the PN JID, else a translated "Unknown contact". Never empty.
-function chatDisplayName(chat, jids)
+// The name of the chat or contact, "" when there is none: the chat's own, else the contact book (by the chat id, then the
+// PN/LID counterpart).
+function chatNameOrEmpty(chat)
 {
     var name = chat.formattedTitle || chat.name || "";
     if (!name && chat.contact) name = chat.contact.name || chat.contact.pushname || chat.contact.formattedName || "";
@@ -62,7 +62,14 @@ function chatDisplayName(chat, jids)
         var pn = chatPnJid(chat);
         if (pn) name = contactNameFromCollection(pn);
     }
-    if (name) return String(name);
+    return name ? String(name) : "";
+}
+
+// A name for the list: chatNameOrEmpty, else the phone number of the PN JID, else a translated "Unknown contact". Never empty.
+function chatDisplayName(chat, jids)
+{
+    var name = chatNameOrEmpty(chat);
+    if (name) return name;
 
     var pnJid = jids.filter(function(jid) { return /@c\.us$/.test(jid); })[0];
     var digits = pnJid ? pnJid.split("@")[0].replace(/\D/g, "") : "";
@@ -150,6 +157,22 @@ function answerWithMessageID(request, reply, build)
         document.dispatchEvent(new CustomEvent(reply, { detail: JSON.stringify(payload) }));
     });
 }
+
+// The name of the chat with this jid (pn or lid), "" when the chat or its name is not known: for the scheduled blue ticks.
+//   waIncognitoChatNameRequest {messageID, jid} -> waIncognitoChatNameResult {messageID, name}
+document.addEventListener("waIncognitoChatNameRequest", async function(e)
+{
+    var messageID = null;
+    var name = "";
+    try
+    {
+        var data = JSON.parse(e.detail);
+        messageID = data.messageID;
+        if (data.jid) name = chatNameOrEmpty(await getChatByJID(String(data.jid)) || {});
+    }
+    catch (exception) { name = ""; }
+    document.dispatchEvent(new CustomEvent("waIncognitoChatNameResult", { detail: JSON.stringify({ messageID: messageID, name: name }) }));
+});
 
 answerWithMessageID("waIncognitoChatsRequest", "waIncognitoChatsResult", function() { return { chats: listChatContexts() }; });
 answerWithMessageID("waIncognitoActiveChatRequest", "waIncognitoActiveChatResult", function() { return { context: activeChatContext() }; });

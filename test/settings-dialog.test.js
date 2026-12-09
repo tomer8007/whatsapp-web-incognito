@@ -178,3 +178,11 @@ test("the incognito icon opens the small popup with quick switches, which ends w
     }
     assert.strictEqual(s.t("quick.more"), "More…");
 });
+
+test("the label of a scheduled item is its contact name, else the JID digits, else a translated word; never empty", () => {
+    const s = load();
+    assert.strictEqual(s.chatLabel({ jid: "628111@c.us", name: "Budi" }), "Budi");
+    assert.strictEqual(s.chatLabel({ jid: "628111@c.us", name: "" }), "628111");
+    assert.strictEqual(s.chatLabel({ jid: "628111@c.us" }), "628111");
+    assert.strictEqual(s.chatLabel({}), s.t("sched.chat"));
+});

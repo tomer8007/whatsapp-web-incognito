@@ -187,3 +187,19 @@ test("jidParts needs a user and a server", () => {
     assert.strictEqual(s.jidParts("123@"), null);
     assert.deepStrictEqual({ ...s.jidParts("123:4@lid") }, { user: "123:4", server: "lid" });
 });
+
+test("the page world answers a name request by jid, empty when the chat or its name is unknown", async () => {
+    const listeners = {}; const sent = [];
+    const sandbox = createSandbox({
+        document: { addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent: (e) => { sent.push(JSON.parse(e.detail)); }, getElementsByClassName: () => [] },
+        CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
+    });
+    loadScripts(sandbox, ["core/utils.js", "core/chat_menu_context.js"]);
+    sandbox.getChatByJID = async (jid) => (jid == "628111@c.us" ? { id: { toString: () => "628111@c.us" }, name: "Budi" } : jid == "628222@c.us" ? { id: { toString: () => "628222@c.us" } } : null);
+    const ask = async (jid, id) => { await listeners["waIncognitoChatNameRequest"]({ detail: JSON.stringify({ messageID: id, jid }) }); await new Promise((r) => setTimeout(r, 5)); };
+    await ask("628111@c.us", "a");
+    await ask("628222@c.us", "b");
+    await ask("628333@c.us", "c");
+    await ask(undefined, "d");
+    assert.deepStrictEqual(sent.map((x) => [x.messageID, x.name]), [["a", "Budi"], ["b", ""], ["c", ""], ["d", ""]]);
+});
