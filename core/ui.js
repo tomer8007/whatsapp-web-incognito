@@ -1544,6 +1544,32 @@ async function setContactRuleForContext(context, field, value)
     pushContactRules(rules);
 }
 
+// The per-contact dialog saved the autoSchedule rule: the chat's automatic tick follows at once (not at the next blocked receipt).
+// minutes > 0: one automatic tick under the primary jid, replacing any tick of the chat (the latest action wins, other jid forms
+// are cancelled). Otherwise (default / follow global, or all rules reset): the chat's AUTOMATIC tick is cancelled, manual ones stay.
+// Called only by that dialog. The other code that writes this rule (resetAutoScheduleForJid, the ticks-only overwrite, the Settings
+// cancel) calls setContactRuleForContext directly and never comes here, so nothing loops and a manual tick they just made stays.
+async function syncAutoTickWithRule(context, minutes)
+{
+    try
+    {
+        var forms = context.jids.map(normalizeRuleJid);
+        var ticks = receiptScheduler.list().filter(function(item) { return forms.indexOf(normalizeRuleJid(item.jid)) > -1; });
+        if (minutes > 0)
+        {
+            for (var i = 0; i < ticks.length; i++)
+                if (ticks[i].jid != context.primaryJid) await receiptScheduler.cancel(ticks[i].jid);
+            await receiptScheduler.schedule(context.primaryJid, Date.now() + minutes * 60 * 1000, context.name, { auto: true });
+        }
+        else
+        {
+            for (var j = 0; j < ticks.length; j++)
+                if (ticks[j].auto) await receiptScheduler.cancel(ticks[j].jid);
+        }
+    }
+    catch (exception) { console.warn("WAIncognito: could not update the automatic blue tick"); }
+}
+
 async function resetContactRulesForContext(context)
 {
     var rules = await sendBackgroundMessage({ name: "clearContactRules", jids: context.jids });

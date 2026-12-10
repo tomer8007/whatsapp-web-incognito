@@ -609,6 +609,7 @@ function openSettingsDialog(initial)
         {
             var value = control.value == "default" ? "default" : Number(control.value);
             await setContactRuleForContext(context, item.key, value);
+            if (item.key == "autoSchedule" && typeof syncAutoTickWithRule == "function") await syncAutoTickWithRule(context, Number(value) || 0);
             onChange();
         });
         return control;
@@ -666,6 +667,7 @@ function openSettingsDialog(initial)
         reset.addEventListener("click", async function()
         {
             await resetContactRulesForContext(context);
+            if (typeof syncAutoTickWithRule == "function") await syncAutoTickWithRule(context, 0); // the rule is gone: so is the automatic tick
             select("contacts", true); // redraw every control
         });
 

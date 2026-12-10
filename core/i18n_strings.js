@@ -52,7 +52,7 @@ I18N_DICT["en"] = {
     "contacts.rulesCount": "Custom rules: {n}",
     "contacts.search": "Search contacts and groups",
     "copt.autoSchedule": "Schedule blue ticks automatically",
-    "copt.autoSchedule.desc": "When blue ticks are held back for this contact, send them after the chosen time. The WhatsApp Web tab must stay open.",
+    "copt.autoSchedule.desc": "Sends this chat's blue ticks after the chosen time, starting now and each time they are held back again. The WhatsApp Web tab must stay open.",
     "copt.blurNote": "Applies to the open conversation with this contact. \"Off\" removes a blur that is turned on globally.",
     "copt.markDeleted": "Mark deleted messages in red",
     "copt.markDeleted.desc": "Shows the red tint and the label on this contact's deleted messages.",
