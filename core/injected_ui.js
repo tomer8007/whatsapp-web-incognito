@@ -292,11 +292,14 @@ document.addEventListener('sendReadConfirmation', async function (e)
     var messageID = data.jid + messageIndex;
 
     var chat = await getChatByJID(data.jid);
-    var chatContainer = {chat: chat};
+    // afterAvailable: false makes WhatsApp send now. By default it waits for the stream to become "available" again (it is not while
+    // the user is idle), resolves at once, and sends the receipt later, when our exception is gone and the receipt would be blocked.
+    var chatContainer = {chat: chat, afterAvailable: false};
 
     // add an exception and remove it after a short time at any case
-    exceptionsList.push(normalizeJID(data.jid));
-    setTimeout(function() { exceptionsList = exceptionsList.filter(i => i !== data.jid); }, 2000);
+    var exceptionJid = normalizeJID(data.jid);
+    exceptionsList.push(exceptionJid);
+    setTimeout(function() { exceptionsList = exceptionsList.filter(i => i !== exceptionJid); }, 2000);
     
     // sendSeen must be called right here, before the unread counter is lowered below: it only sends a receipt for chats that
     // still have unread messages. (A throw becomes a rejected promise; nothing after this depends on the send result.)
