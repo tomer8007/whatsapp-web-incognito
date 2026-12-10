@@ -29,21 +29,35 @@ var receiptScheduler = createReceiptScheduler({
     store: createChromeListStore("scheduledReceipts"),
     send: function(jid) { document.dispatchEvent(new CustomEvent("sendReadConfirmationForJid", { detail: JSON.stringify({ jid: jid }) })); },
     onChange: function(list) { announceScheduledReceipts(list); },
+    onFired: function(item) { return rescheduleAutoTick(item); },
 });
+
+// An automatic tick (made by the contact's autoSchedule rule) repeats: once it has been sent, the next one is scheduled at once with
+// the rule's CURRENT minutes, so the chat keeps one tick for as long as the rule is on. Manual ticks never repeat.
+async function rescheduleAutoTick(item)
+{
+    if (!item || !item.auto) return;
+    var minutes = Number(resolveChoice(contactRules, jidCandidates(item.jid, null), "autoSchedule", 0));
+    if (!(minutes > 0)) return; // the rule is off now
+    var candidates = jidCandidates(item.jid, null);
+    if (receiptScheduler.list().some(function(other) { return candidates.indexOf(other.jid) > -1; })) return; // the chat already has a tick
+    await receiptScheduler.schedule(item.jid, Date.now() + minutes * 60 * 1000, item.name, { auto: true });
+}
 
 // The page world labels the "Send later…" button of the bar "Scheduled…" for chats that have scheduled blue ticks (jids only)
 function announceScheduledReceipts(list)
 {
     document.dispatchEvent(new CustomEvent("waIncognitoScheduledReceipts", { detail: JSON.stringify({ jids: (list || []).map(function(item) { return item.jid; }) }) }));
 }
-// Read receipts of a chat were really sent (page world): its scheduled blue ticks are cancelled. cancel() persists and announces
-// the change, so the bar button and Settings update. A tick that fired itself is already gone: nothing matches then.
+// Read receipts of a chat were really sent (page world): its MANUAL scheduled blue ticks are cancelled. cancel() persists and
+// announces the change, so the bar button and Settings update. Automatic ticks stay: they repeat, and the one that just fired has
+// already scheduled its successor, which this event must not cancel.
 document.addEventListener("waIncognitoReceiptsSent", function(e)
 {
     try
     {
         var sent = (JSON.parse(e.detail).jids || []).map(normalizeRuleJid);
-        receiptScheduler.list().filter(function(item) { return sent.indexOf(normalizeRuleJid(item.jid)) > -1; }).forEach(function(item)
+        receiptScheduler.list().filter(function(item) { return !item.auto && sent.indexOf(normalizeRuleJid(item.jid)) > -1; }).forEach(function(item)
         {
             receiptScheduler.cancel(item.jid).catch(function() { console.warn("WAIncognito: could not cancel a scheduled read receipt"); });
         });

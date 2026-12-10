@@ -63,10 +63,21 @@ function createReceiptScheduler(deps)
     async function fire(jid)
     {
         handles.delete(jid);
+        var fired = items.filter(function(item) { return item.jid === jid; }).map(plain)[0] || { jid: jid };
         removeItem(jid);
         await persist();
-        try { deps.send(jid); }
+        await sendDue(fired);
+    }
+
+    // sends the receipts of a due item, then tells the optional deps.onFired(item) (the item as it was, a plain copy) so a
+    // recurring item can be scheduled again. Neither step can break the other.
+    async function sendDue(item)
+    {
+        try { deps.send(item.jid); }
         catch (e) { console.warn("WAIncognito: could not send a scheduled read receipt"); }
+        if (!deps.onFired) return;
+        try { await deps.onFired(item); }
+        catch (e) { console.warn("WAIncognito: scheduled read receipt follow-up failed"); }
     }
 
     function arm(item)
@@ -108,15 +119,12 @@ function createReceiptScheduler(deps)
             var overdue = [];
             stored.forEach(function(item)
             {
-                if (item.dueAt <= deps.now()) overdue.push(item.jid);
+                if (item.dueAt <= deps.now()) overdue.push(plain(item));
                 else { items.push(plain(item)); arm(items[items.length - 1]); }
             });
             await persist();
-            overdue.forEach(function(jid)
-            {
-                try { deps.send(jid); }
-                catch (e) { console.warn("WAIncognito: could not send a scheduled read receipt"); }
-            });
+            // after the persist above: a follow-up item scheduled by deps.onFired is added to the restored list and persisted on top of it
+            for (var i = 0; i < overdue.length; i++) await sendDue(overdue[i]);
         },
     };
 }
