@@ -6,8 +6,35 @@ window.WAIncognitoOptions = window.WAIncognitoOptions || defaultOptions();
 
 document.addEventListener('onMainUIReady', function (e)
 {
-    setTimeout(exposeWhatsAppAPI, 100);
+    lazyWhatsAppAPI();
+    if (window.WAIncognitoOptions.removeForwardedTag === true) installForwardingHook();
 });
+
+let forwardingHookInstalled = false;
+function installForwardingHook()
+{
+    if (forwardingHookInstalled) return;
+    try
+    {
+        const action = require("WAWebSendMsgChatAction");
+        const send = action.addAndSendMsgToChat;
+        if (typeof send !== "function") return;
+        function sendMessage(...args)
+        {
+            const message = args[1];
+            if (window.WAIncognitoOptions.removeForwardedTag === true && message?.isForwarded === true &&
+                !message.forwardedNewsletterMessageInfo && !message.forwardedAiBotMessageInfo &&
+                ["chat", "image", "video", "audio", "ptt", "document", "sticker"].includes(message.type))
+            {
+                args[1] = { ...message, isForwarded: false, forwardingScore: 0, forwardReachScore: undefined };
+            }
+            return send.apply(this, args);
+        }
+        action.addAndSendMsgToChat = sendMessage;
+        forwardingHookInstalled = action.addAndSendMsgToChat === sendMessage;
+    }
+    catch (error) { console.warn("WAIncognito: Could not install forwarding hook", error); }
+}
 
 //
 // Popup animations. Velocity only exists in this world, so the isolated world (core/modal.js, WAMotion) tags the element with
@@ -68,7 +95,7 @@ document.addEventListener('waIncognitoDiagnosticsRequest', function (e)
 {
     var data = JSON.parse(e.detail);
     var results = [];
-    try { results = Diagnostics.run(); } catch (exception) { console.error(exception); }
+    try { registerCoreDiagnostics(); results = Diagnostics.run(); } catch (exception) { console.error(exception); }
     document.dispatchEvent(new CustomEvent('waIncognitoDiagnosticsResult', { detail: JSON.stringify({messageID: data.messageID, results: results}) }));
 });
 
@@ -91,6 +118,7 @@ document.addEventListener('onOptionsUpdate', function (e)
 
     // the full options object (some updates only carry the changed keys, so merge)
     window.WAIncognitoOptions = Object.assign(window.WAIncognitoOptions || defaultOptions(), options);
+    if (options.removeForwardedTag === true && window.WhatsAppAPI) installForwardingHook();
 
     if ('sendLaterEnabled' in options && !options.sendLaterEnabled)
     {
@@ -681,7 +709,7 @@ function getUnreadMarkerElement(parentElement = null)
 }
 
 setTimeout(function() {
-    if (!window.onerror) return;
+    if (!window.WAdebugMode || !window.onerror) return;
 
     // WhatsApp hooks window.onerror.
     // This makes extension-related errors not printed out,

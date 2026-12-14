@@ -7,6 +7,7 @@
 
 // Feather-style 24x24 stroke icons (inner markup only)
 var SETTINGS_ICONS = {
+    palette: '<path d="M12 2a10 10 0 0 0 0 20c2 0 2.6-1.8 1.6-3.2S13.5 15 16 15h2a4 4 0 0 0 4-4c0-5-4.5-9-10-9Z"/><g fill="currentColor" stroke="none"><circle cx="6.5" cy="12" r="1.4"/><circle cx="9" cy="7.5" r="1.4"/><circle cx="14" cy="6.5" r="1.4"/><circle cx="18" cy="10" r="1.4"/></g>',
     eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
     eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
     type: '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/>',
@@ -52,6 +53,9 @@ var SETTINGS_CATEGORIES = [
             { type: "toggle", key: "autoReceiptOnReplay", icon: "send" },
             { type: "toggle", key: "showDeviceTypes", icon: "phone" },
         ] },
+        { titleKey: "sec.forwarding", items: [
+            { type: "toggle", key: "removeForwardedTag", icon: "send" },
+        ] },
       ] },
     { id: "contacts", icon: "user",
       sections: [
@@ -89,6 +93,13 @@ var SETTINGS_CATEGORIES = [
             { type: "toggle", key: "blurAvatars", icon: "user" },
         ] },
       ] },
+    { id: "appearance", icon: "palette",
+      sections: [
+        { titleKey: "sec.appearance", items: [
+            { type: "color", key: "accentColor", icon: "monitor" },
+            { type: "toggle", key: "hideMetaAI", icon: "eyeOff" },
+        ] },
+      ] },
     { id: "schedule", icon: "clock",
       sections: [
         { titleKey: "sec.schedOptions", items: [ { type: "toggle", key: "sendLaterEnabled", icon: "clock" } ] },
@@ -106,13 +117,6 @@ var SETTINGS_CATEGORIES = [
         { titleKey: "sec.status", items: [
             { type: "toggle", key: "allowStatusDownload", icon: "download" },
             { type: "note", textKey: "note.statusBulk" },
-        ] },
-      ] },
-    { id: "misc", icon: "tool",
-      sections: [
-        { titleKey: "sec.appearance", items: [
-            { type: "color", key: "accentColor", icon: "monitor" },
-            { type: "toggle", key: "hideMetaAI", icon: "eyeOff" },
         ] },
       ] },
     { id: "diagnostics", icon: "activity",
@@ -223,15 +227,6 @@ function contactSummaryCount(context, rules)
     return typeof countContactRules == "function" ? countContactRules(rules, context.jids) : 0;
 }
 
-// initial letter and a stable color for the placeholder avatar (no photo is fetched)
-function contactAvatar(name)
-{
-    var letter = (Array.from(String(name || "?"))[0] || "?").toUpperCase();
-    var hash = 0;
-    for (var i = 0; i < String(name).length; i++) hash = (hash * 31 + String(name).charCodeAt(i)) >>> 0;
-    return { letter: letter, hue: hash % 360 };
-}
-
 // list order: contacts with custom rules first, then the order WhatsApp gave (newest first)
 function sortContacts(contexts, rules)
 {
@@ -274,7 +269,7 @@ function resolveSettingsRoute(initial, defaultCategory)
 }
 
 // initial: a category id, or {category, contact} to open a contact's page
-function openSettingsDialog(initial)
+export function openSettingsDialog(initial)
 {
     var route = resolveSettingsRoute(initial, SETTINGS_CATEGORIES[0].id);
     var initialCategory = route.category;
@@ -310,6 +305,7 @@ function openSettingsDialog(initial)
     nav.setAttribute("role", "tablist");
     nav.setAttribute("aria-orientation", "vertical");
     side.appendChild(nav);
+    side.appendChild(make("span", "wam-version", incognitoVersionLabel));
     var panel = make("section", "wam-panel");
     panel.setAttribute("role", "tabpanel");
     panel.tabIndex = -1;
@@ -850,7 +846,18 @@ function openSettingsDialog(initial)
         async function load()
         {
             tableWrap.textContent = t("diag.checking");
-            results = (await requestPageDiagnostics()).concat(Diagnostics.run());
+            try
+            {
+                const module = await import(extensionUrl("core/diagnostics_ui.js"));
+                await loadPageFeature("hidetag");
+                results = (await module.requestPageDiagnostics()).concat(Diagnostics.run());
+            }
+            catch (error)
+            {
+                console.warn("WAIncognito: Diagnostics failed", error);
+                tableWrap.textContent = t("diag.pageWorldSilent");
+                return;
+            }
             var table = make("table", "wam-table");
             var head = make("tr");
             [t("diag.status"), t("diag.feature"), t("diag.kind"), t("diag.dependency")].forEach(function(name) { head.appendChild(make("th", "", name)); });

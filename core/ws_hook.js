@@ -33,21 +33,17 @@ var wsHook = {};
 		WSObject = new _WS(url, protocols);
 
 		var _send = WSObject.send;
-		var _wsobject = this;
-		wsHook._send = WSObject.send = function(data) 
+		wsHook._send = WSObject.send = function(data)
 		{
-			//data = wsHook.before(data, WSObject.url) || data;
-			new wsHook.before(data, WSObject.url).then(function (newData)
+			if (wsHook.before === before) return _send.call(WSObject, data);
+			wsHook.before(data, WSObject.url).then(function(newData)
 			{
-				// TODO: there could be an error "WebSocket is already in CLOSING or CLOSED state."
-				if (newData != null)
-					_send.apply(WSObject, [newData]);
-				
-			}).catch(function(e)
+				if (newData != null) _send.call(WSObject, newData);
+			}, function(error)
 			{
-				console.error(e);
-				_send.apply(WSObject, [data]);  
-			});
+				console.error(error);
+				_send.call(WSObject, data);
+			}).catch(console.error);
 		}
 
 		// Events needs to be proxied and bubbled down.
@@ -64,18 +60,15 @@ var wsHook = {};
 				return;
 			}
 		
+			if (wsHook.after === after) return onmessageFunction.call(WSObject, event);
 			wsHook.after(new MutableMessageEvent(event), this.url).then(function(modifiedEvent)
 			{
-				if (modifiedEvent != null)
-					onmessageFunction.apply(this, [modifiedEvent]);
-				
-			}).catch(function(e)
+				if (modifiedEvent != null) onmessageFunction.call(WSObject, modifiedEvent);
+			}, function(error)
 			{
-				console.error(e);
-				onmessageFunction.apply(this, [event]);
-			});
-			
-			//e = new MessageEvent(e.type, e);
+				console.error(error);
+				onmessageFunction.call(WSObject, event);
+			}).catch(console.error);
 		});
 
 		return WSObject;

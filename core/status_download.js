@@ -2,13 +2,8 @@ Diagnostics.register("status", "hook", "download-all-button", function() { retur
 Diagnostics.register("status", "selector", "status-viewer", function() { return document.querySelectorAll("[data-animate-status-viewer]").length; });
 
 //
-// "Download all": downloads every media status of the contact on screen (core/status_bulk.js does the work in the page world).
-// Files are saved one by one, 300 ms apart, through ordinary anchor downloads (no extra permission).
-//
-var statusBulkQueue = [];
+// The page sends one temporary Blob URL at a time.
 var statusBulkBusy = false;
-var statusBulkSaving = false;
-var STATUS_BULK_SAVE_DELAY_MS = 300;
 
 function setDownloadAllLabel(text)
 {
@@ -24,12 +19,23 @@ function ensureDownloadAllButton()
     button.className = "download-all-button-incognito";
     button.textContent = t("status.downloadAll");
     button.title = t("status.downloadAllHint");
-    button.addEventListener("click", function()
+    button.addEventListener("click", async function()
     {
         if (statusBulkBusy) return;
         statusBulkBusy = true;
         setDownloadAllLabel(t("status.working"));
-        document.dispatchEvent(new CustomEvent("getStatusMediaForContact", { detail: JSON.stringify({}) }));
+        try
+        {
+            await loadPageFeature("status_bulk");
+            if (!button.isConnected || !allowStatusDownload) { statusBulkBusy = false; return; }
+            document.dispatchEvent(new CustomEvent("getStatusMediaForContact", { detail: JSON.stringify({}) }));
+        }
+        catch (error)
+        {
+            statusBulkBusy = false;
+            setDownloadAllLabel(t("status.failedWith", { error: userErrorText("status-download-failed") }));
+            console.warn("WAIncognito: Could not start bulk download", error);
+        }
     });
     document.body.appendChild(button);
 }
@@ -40,39 +46,34 @@ function removeDownloadAllButton()
     if (button) button.remove();
 }
 
-async function saveQueuedStatusItems()
+document.addEventListener("onStatusMediaItem", function(event)
 {
-    if (statusBulkSaving) return;
-    statusBulkSaving = true;
-    while (statusBulkQueue.length > 0)
+    if (!statusBulkBusy) return;
+    const item = JSON.parse(event.detail);
+    if (typeof item.url !== "string" || !item.url.startsWith("blob:" + location.origin + "/")) return;
+    const anchor = document.createElement("a");
+    anchor.href = item.url;
+    anchor.download = item.name;
+    document.body.appendChild(anchor);
+    try
     {
-        var item = statusBulkQueue.shift();
-        try { downloadBase64AsFile(item.b64, item.mimetype, item.name); }
-        catch (e) { console.warn("WAIncognito: could not save a status file"); }
+        anchor.click();
+        event.preventDefault();
         setDownloadAllLabel(t("status.progress", { index: item.index, total: item.total }));
-        await new Promise(function(resolve) { setTimeout(resolve, STATUS_BULK_SAVE_DELAY_MS); });
     }
-    statusBulkSaving = false;
-}
-
-document.addEventListener("onStatusMediaItem", function(e)
-{
-    statusBulkQueue.push(JSON.parse(e.detail));
-    saveQueuedStatusItems();
+    finally { anchor.remove(); }
 });
 
-document.addEventListener("onStatusMediaDone", async function(e)
+document.addEventListener("onStatusMediaDone", function(e)
 {
     var result = JSON.parse(e.detail);
-    while (statusBulkQueue.length > 0 || statusBulkSaving) await new Promise(function(resolve) { setTimeout(resolve, 100); });
-
     if (result.error) setDownloadAllLabel(t("status.failedWith", { error: userErrorText(result.error) }));
     else if (result.total == 0) setDownloadAllLabel(t("status.noMedia"));
     else if (result.failed > 0) setDownloadAllLabel(t("status.someFailed", { n: result.failed }));
     else setDownloadAllLabel(t("status.done", { n: result.total }));
 
     statusBulkBusy = false;
-    setTimeout(function() { setDownloadAllLabel(t("status.downloadAll")); }, 4000);
+    setTimeout(function() { if (!statusBulkBusy) setDownloadAllLabel(t("status.downloadAll")); }, 4000);
 });
 
 // A body observer discovers the viewer. Only the viewer needs media and src observation.
@@ -117,12 +118,18 @@ function stopWatchingStatusMedia()
 
 function findStatusViewer(mutations)
 {
-    if (mutations && statusViewers.every(viewer => viewer.isConnected && viewer.matches(statusViewerSelector))
-        && !mutations.some(record => record.type === "attributes"
-            ? record.target.matches(statusViewerSelector)
-            : Array.from(record.addedNodes).some(node => node.nodeType === 1
-                && (node.matches(statusViewerSelector) || node.querySelector(statusViewerSelector)))))
-        return;
+    if (mutations && statusViewers.every(viewer => viewer.isConnected && viewer.matches(statusViewerSelector)))
+    {
+        const added = mutations.some(record =>
+        {
+            if (record.type === "attributes") return record.target.matches(statusViewerSelector);
+            if (!record.addedNodes.length || record.target.closest?.('[data-testid="conversation-panel-messages"]')) return false;
+            for (const node of record.addedNodes)
+                if (node.nodeType === 1 && (node.matches(statusViewerSelector) || (node.childElementCount && node.querySelector(statusViewerSelector)))) return true;
+            return false;
+        });
+        if (!added) return;
+    }
 
     const viewers = Array.from(document.querySelectorAll(statusViewerSelector))
         .filter(viewer => !viewer.parentElement?.closest(statusViewerSelector));

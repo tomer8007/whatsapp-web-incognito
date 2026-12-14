@@ -4,13 +4,13 @@
 //
 function createResponseRouter(target, responseEventName, timeoutMs)
 {
-    var pending = new Map(); // messageID -> array of callbacks
+    var pending = new Map(); // messageID -> array of pending replies
 
-    function forget(messageID, callback)
+    function forget(messageID, entry)
     {
         var callbacks = pending.get(messageID);
         if (!callbacks) return;
-        var index = callbacks.indexOf(callback);
+        var index = callbacks.indexOf(entry);
         if (index > -1) callbacks.splice(index, 1);
         if (callbacks.length == 0) pending.delete(messageID);
     }
@@ -21,17 +21,16 @@ function createResponseRouter(target, responseEventName, timeoutMs)
         var callbacks = pending.get(data.messageID);
         if (!callbacks) return;
         pending.delete(data.messageID);
-        callbacks.forEach(function(callback) { callback(data); });
+        callbacks.forEach(function(entry) { clearTimeout(entry.timer); entry.callback(data); });
     });
 
     return {
         waitFor: function(messageID, callback)
         {
-            if (pending.has(messageID)) pending.get(messageID).push(callback);
-            else pending.set(messageID, [callback]);
-
-            // the responder may never answer (e.g. the deleted messages DB is not open yet)
-            setTimeout(function() { forget(messageID, callback); }, timeoutMs);
+            const entry = { callback };
+            if (pending.has(messageID)) pending.get(messageID).push(entry);
+            else pending.set(messageID, [entry]);
+            entry.timer = setTimeout(() => forget(messageID, entry), timeoutMs);
         },
         pendingCount: function() { return pending.size; }
     };

@@ -14,6 +14,7 @@ var OPTIONS_SCHEMA = [
     { key: "showDeviceTypes", type: "bool", default: true },
     { key: "autoReceiptOnReplay", type: "bool", default: true },
     { key: "hideMetaAI", type: "bool", default: false },
+    { key: "removeForwardedTag", type: "bool", default: false },
     { key: "accentColor", type: "color", default: "" },
     { key: "allowStatusDownload", type: "bool", default: true },
 

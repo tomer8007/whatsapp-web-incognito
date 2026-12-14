@@ -18,7 +18,7 @@ browser.runtime.onMessage.addListener(function (messageEvent, sender, callback)
         for (var key of Object.keys(DEFAULT_OPTIONS))
         {
             if (key == "accentColor" && parseOptionValue(key, messageEvent[key]) !== messageEvent[key]) continue;
-            if (key == "hideMetaAI" && typeof messageEvent[key] !== "boolean") continue;
+            if ((key == "hideMetaAI" || key == "removeForwardedTag") && typeof messageEvent[key] !== "boolean") continue;
             if (key in messageEvent) toStore[key] = messageEvent[key];
         }
         if (Object.keys(toStore).length > 0) chrome.storage.local.set(toStore);

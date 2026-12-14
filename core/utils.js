@@ -43,15 +43,6 @@ function findChatEntryElementForJID(jid)
     return blockedChat;
 }
 
-function getModuleFinder()
-{
-    if (window.mR) return window.mR;
-
-    window.mR = new moduleRaid();
-
-    return window.mR;
-}
-
 function nodeToElement(node)
 {
     if (!node.tag) 
@@ -254,11 +245,11 @@ var LID_COUNTERPART_CACHE_MAX = 500;
 function liveLidCounterparts(jid)
 {
     if (!isUserJid(jid)) return [];
-    var deps = liveChatLookupDeps();
-    if (!deps) return [];
     var normalized = normalizeJID(String(jid));
     var cached = lidCounterpartCache.get(normalized);
     if (cached && Date.now() - cached.at < LID_COUNTERPART_TTL_MS) return cached.value;
+    var deps = liveChatLookupDeps();
+    if (!deps) return [];
     var value = lookupCandidateJids(jid, { lidUtils: deps.lidUtils, createWid: deps.createWid, lidPnMap: null }).filter(function(c) { return c != normalized; });
     if (lidCounterpartCache.size >= LID_COUNTERPART_CACHE_MAX) lidCounterpartCache.clear();
     lidCounterpartCache.set(normalized, { value: value, at: Date.now() });
@@ -347,13 +338,11 @@ function normalizeJID(jid)
 
 const arrayBufferToBase64 = (buffer) =>
 {
-    var binary = '';
-    var bytes = new Uint8Array(buffer);
-    var len = bytes.byteLength;
-    for (var i = 0; i < len; i++)
-    {
-        binary += String.fromCharCode(bytes[i]);
-    }
+    const bytes = new Uint8Array(buffer);
+    if (bytes.toBase64) return bytes.toBase64();
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 32768)
+        binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
     return btoa(binary);
 }
 

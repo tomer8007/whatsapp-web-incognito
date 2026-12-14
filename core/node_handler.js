@@ -29,6 +29,7 @@ NodeHandler.interceptOutgoingNode = async function (node)
 // An "onOff" per-contact setting (core/contact_rules.js): the contact's choice, else the global value.
 NodeHandler.contactToggle = function (jid, field, globalValue)
 {
+    if (typeof hasContactRules !== "undefined" && !hasContactRules) return globalValue;
     if (!jid || typeof resolveToggle != "function") return globalValue;
     try { return resolveToggle(contactRules, jidCandidates(jid, lidPnMap), field, globalValue); }
     catch (exception) { return globalValue; }
@@ -38,6 +39,7 @@ NodeHandler.contactToggle = function (jid, field, globalValue)
 NodeHandler.optionsFor = function (jid)
 {
     var options = window.WAIncognitoOptions || {};
+    if (typeof hasContactRules !== "undefined" && !hasContactRules) return options;
     if (!jid || typeof contactOptionsFor != "function") return options;
     try { return contactOptionsFor(jid, options, contactRules, lidPnMap); }
     catch (exception) { return options; }
@@ -47,6 +49,7 @@ NodeHandler.optionsFor = function (jid)
 NodeHandler.isBlockedForContact = function (jid, field, globalBlocked)
 {
     // an empty JID, or one without a user part ("s.whatsapp.net", "call"), has no contact rules: no lookups at all
+    if (typeof hasContactRules !== "undefined" && !hasContactRules) return globalBlocked;
     if (!jid || typeof resolveRule != "function" || jidParts(jid) == null) return globalBlocked;
     try
     {
@@ -128,8 +131,7 @@ NodeHandler.isSentNodeAllowed = function (node)
                 break;
         }
 
-        console.log("WhatsIncognito: --- Blocking " + action.toUpperCase() + " action! ---");
-        console.log(node);
+        if (WAdebugMode) console.log("WAIncognito: Blocking", node);
 
         return false;
     }
@@ -180,7 +182,7 @@ NodeHandler.onOutgoingMessageNode = async function (messageNode)
             console.error("WhatsIncognito: Allowing WA packet due to exception:");
             console.error(exception);
             console.error(exception.stack);
-            return [true, messageNode]
+            return messageNode;
         }
     }
 
@@ -279,7 +281,7 @@ NodeHandler.onReceivedMessageNode = async function(messageNode)
     }
     if (!blockedNodes.size) return [true, messageNode];
 
-    console.log("WhatsIncogito: Blocking incoming REVOKE message node.");
+    if (WAdebugMode) console.log("WAIncognito: Blocking incoming REVOKE message node.");
     return [false, { ...messageNode, content: messageNode.content.filter(node => !blockedNodes.has(node)) }];
 }
 
@@ -322,8 +324,9 @@ NodeHandler.onReceivedE2EMessage = async function(messageNode, e2eMessage)
         console.error(exception);
     }
 
-    NodeHandler.trackEdits(e2eMessage, messageId, remoteJid);
-    NodeHandler.keepEphemeral(e2eMessage, messageId, remoteJid, participant ? participant.toString() : remoteJid);
+    const options = NodeHandler.optionsFor(remoteJid);
+    if (options.saveEdits || options.toastOnEdit) NodeHandler.trackEdits(e2eMessage, messageId, remoteJid, options);
+    if (options.keepDisappearing) NodeHandler.keepEphemeral(e2eMessage, messageId, remoteJid, participant ? participant.toString() : remoteJid);
 
     return !blockedRevoke;
 }
@@ -369,12 +372,10 @@ NodeHandler.checkForMessageDeletionNode = function(message, messageId, remoteJid
 // Edit tracking (core/edit_tracker.js). Edits are never blocked: WhatsApp still shows the new version.
 // Active when "saveEdits" (keep the original) or "toastOnEdit" (notify) is on. Never throws.
 //
-NodeHandler.trackEdits = function(e2eMessage, messageId, remoteJid)
+NodeHandler.trackEdits = function(e2eMessage, messageId, remoteJid, options)
 {
     try
     {
-        var options = NodeHandler.optionsFor(remoteJid);
-        if (!options.saveEdits && !options.toastOnEdit) return;
         if (typeof EditTracker == "undefined") return;
 
         var edit = EditTracker.detectEdit(e2eMessage);
@@ -399,9 +400,6 @@ NodeHandler.trackEdits = function(e2eMessage, messageId, remoteJid)
 NodeHandler.lastEditBefore = new Map();
 var EDIT_DUPLICATE_WINDOW_MS = 5000;
 
-// How long to watch WhatsApp's own message model for the edited text (secret edits carry none)
-NodeHandler.editPoll = { intervalMs: 250, maxMs: 6000, sleep: function(ms) { return new Promise(function(resolve) { setTimeout(resolve, ms); }); } };
-
 NodeHandler.processEdit = async function(edit, remoteJid, options)
 {
     // Secret edits carry no text, and WhatsApp has already decrypted the earlier edits itself: its own message model
@@ -410,9 +408,15 @@ NodeHandler.processEdit = async function(edit, remoteJid, options)
     var recalled = EditTracker.recall(edit.targetId);
     var chat = null;
     var fromModel = null;
+    let model;
     if (!recalled || edit.newText == null)
     {
-        try { chat = await getChatByJID(remoteJid, edit.targetId); fromModel = readOriginalFromChatModel(chat, edit.targetId); }
+        try
+        {
+            chat = await getChatByJID(remoteJid, edit.targetId);
+            model = editMessageModel(chat, edit.targetId);
+            fromModel = editModelContents(model);
+        }
         catch (e) { fromModel = null; }
     }
     var original = edit.newText == null ? (fromModel ? resolveEditOriginal(null, fromModel) : resolveEditOriginal(recalled, null))
@@ -429,14 +433,22 @@ NodeHandler.processEdit = async function(edit, remoteJid, options)
 
     if (original && !samePreview && options.saveEdits)
     {
-        document.dispatchEvent(new CustomEvent("waIncognitoEdited", { detail: JSON.stringify({ targetId: edit.targetId }) }));
         record = { kind: "edit", id: "edit:" + edit.targetId + ":" + ts, targetId: edit.targetId, original: original.text,
                    newText: newText, ts: ts, originalTs: original.ts, chatJid: remoteJid };
-        saveArchiveRecord(record, "edits").catch(function() { console.warn("WAIncognito: could not save the original of an edited message"); });
+        saveArchiveRecord(record, "edits").then(saved =>
+        {
+            if (saved) document.dispatchEvent(new CustomEvent("waIncognitoEdited", { detail: JSON.stringify({ targetId: edit.targetId }) }));
+        }).catch(function() { console.warn("WAIncognito: could not save the original of an edited message"); });
     }
     if (original)
     {
-        NodeHandler.lastEditBefore.set(edit.targetId, { text: original.text, ts: ts });
+        NodeHandler.lastEditBefore.delete(edit.targetId);
+        NodeHandler.lastEditBefore.set(edit.targetId, { text: original.text, ts });
+        for (const [id, entry] of NodeHandler.lastEditBefore)
+        {
+            if (ts - entry.ts < EDIT_DUPLICATE_WINDOW_MS) break;
+            NodeHandler.lastEditBefore.delete(id);
+        }
         if (NodeHandler.lastEditBefore.size > EDIT_TRACKER_MAX_ENTRIES)
             NodeHandler.lastEditBefore.delete(NodeHandler.lastEditBefore.keys().next().value);
     }
@@ -444,11 +456,7 @@ NodeHandler.processEdit = async function(edit, remoteJid, options)
     // a secret edit has no text: watch the message model until WhatsApp shows the edited body
     if (newText == null && original && chat)
     {
-        var watched = await waitForBodyChange(function()
-        {
-            var model = readOriginalFromChatModel(chat, edit.targetId);
-            return model ? model.text : null;
-        }, original.text, NodeHandler.editPoll);
+        var watched = await waitForBodyChange(chat, edit.targetId, model, original.text);
         if (watched != null)
         {
             newText = watched;
@@ -480,7 +488,6 @@ NodeHandler.keepEphemeral = function(e2eMessage, messageId, remoteJid, from)
 {
     try
     {
-        if (!NodeHandler.optionsFor(remoteJid).keepDisappearing) return;
         if (typeof isEphemeralMessage == "undefined" || !messageId || !isEphemeralMessage(e2eMessage)) return;
 
         // chats are looked up by their normalized JID (the same form the chat menu context uses)

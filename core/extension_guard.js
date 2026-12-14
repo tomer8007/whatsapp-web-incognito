@@ -16,6 +16,7 @@ function isContextInvalidatedError(error)
     return /Extension context invalidated|message channel closed|Receiving end does not exist|Cannot read properties of undefined/i.test(text);
 }
 
+const incognitoVersionLabel = "v" + chrome.runtime.getManifest().version;
 var extensionNoticeShown = false;
 
 function showExtensionUpdatedNotice()

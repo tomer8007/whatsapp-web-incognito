@@ -1019,6 +1019,9 @@ body #main[data-incognito-noblur~="avatars"] header img
 .wam-popover[data-side="left"] { transform-origin: right var(--wam-arrow, 24px); }
 
 /* the small popup of the incognito icon: quick switches and a "More…" button */
+.wam-version { font-size: 11px; font-weight: 400; color: var(--WDS-content-deemphasized, var(--secondary, #667781)); white-space: nowrap; }
+.wam-side > .wam-version { align-self: flex-end; padding: 4px 14px 10px; }
+.wam-quick .wam-popover-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .wam-quick { padding: 8px; min-width: 300px; }
 .wam-quick-row
 {
