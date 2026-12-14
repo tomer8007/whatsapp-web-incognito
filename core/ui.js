@@ -8,9 +8,11 @@ var mutationObserver = null;
 let shownMenuTooltip;
 var isInterceptionWorking = false;
 var isUIClassesWorking = true;
-var deletedMessagesDB = null;
-var deletedMessageResponses = createResponseRouter(document, "onDeletedMessageReceived", 10000);
-var deviceTypeResponses = createResponseRouter(document, "onDeviceTypeReceived", 10000);
+const renderedMessages = new WeakMap();
+const messageSelector = '[data-testid^="conv-msg"]';
+let messagePanel, mainUI;
+let watchEdits = false;
+let saveEdits = false;
 var diagnosticsResponses = createResponseRouter(document, "waIncognitoDiagnosticsResult", 5000);
 
 // Entries added to the context menu of a chat in the chat list. The page world (core/chat_menu_context.js) answers
@@ -101,7 +103,106 @@ if (chrome != undefined)
 	var browser = chrome;
 }
 
-initialize();
+document.addEventListener("onViewOnceMediaSaved", event =>
+{
+    if (typeof event.detail !== "string") return;
+    for (const node of messagePanel?.querySelectorAll(messageSelector) ?? [])
+    {
+        const dataID = node.closest("[data-id]")?.getAttribute("data-id");
+        if (messageIdFromDataId(dataID) === event.detail)
+            restoreViewOnceMessageIfNeeded(node, event.detail, dataID);
+    }
+});
+
+document.addEventListener("onOptionsUpdate", function(event)
+{
+    const options = JSON.parse(event.detail);
+    if (!options || typeof options !== "object") return;
+    if (typeof options.hideMetaAI === "boolean")
+        document.documentElement.toggleAttribute("data-incognito-hide-meta-ai", options.hideMetaAI);
+    if ("accentColor" in options) applyAccentColor(parseOptionValue("accentColor", options.accentColor));
+    if ("readConfirmationsHook" in options)
+        document.documentElement.style.setProperty("--incognito-branded-opacity", options.readConfirmationsHook ? "0.3" : "1");
+    if ("saveEdits" in options)
+    {
+        saveEdits = options.saveEdits;
+        updateEditObservation();
+    }
+});
+document.addEventListener("onContactRulesUpdate", updateEditObservation);
+
+function applyAccentColor(color)
+{
+    const root = document.documentElement;
+    const rgb = color
+        ? color.slice(1).match(/../g).map(channel => parseInt(channel, 16))
+        : null;
+    if (!rgb && !root?.hasAttribute("data-incognito-accent")) return;
+
+    const mix = (target, weight) => rgb?.map((channel, index) =>
+        Math.round(channel * weight + target[index] * (1 - weight))).join(", ");
+    const white = [255, 255, 255];
+    const luminance = rgb?.reduce((total, channel, index) =>
+    {
+        const value = channel / 255;
+        const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+        return total + linear * [0.2126, 0.7152, 0.0722][index];
+    }, 0);
+    const shades = {
+        "": rgb?.join(", "),
+        "-soft": mix(white, 0.18),
+        "-strong": mix([0, 0, 0], 0.42),
+        "-soft-dark": mix([17, 27, 33], 0.24),
+        "-strong-dark": mix(white, 0.45),
+        "-text": rgb && (luminance > 0.179 ? "0, 0, 0" : "255, 255, 255")
+    };
+    for (const [shade, value] of Object.entries(shades))
+    {
+        const token = "--incognito-accent" + shade + "-rgb";
+        if (value) root.style.setProperty(token, value);
+        else root.style.removeProperty(token);
+    }
+    root.toggleAttribute("data-incognito-accent", Boolean(rgb));
+}
+
+
+const messageObserver = new MutationObserver(records =>
+{
+    for (const record of records)
+    {
+        if (record.type === "attributes") scanMessageNodes(record.target);
+        else for (const node of record.addedNodes) scanMessageNodes(node);
+        if (watchEdits && (record.type === "characterData" || record.type === "childList" && record.target.tagName === "SPAN"))
+            scanForEditedLabels(record.type === "characterData" ? record.target.parentElement : record.target);
+    }
+});
+
+function updateEditObservation()
+{
+    const enabled = saveEdits || Object.values(contactRules).some(rule => rule.saveEdits === "on");
+    if (!enabled && !watchEdits) return;
+    watchEdits = enabled;
+    if (messagePanel)
+    {
+        for (const button of messagePanel.querySelectorAll(".incognito-edit-original, .incognito-edit-spacer"))
+            if (!contactToggleFor(chatJidOfMessageElement(button), "saveEdits", saveEdits)) button.remove();
+        observeMessages();
+    }
+}
+
+function observeMessages()
+{
+    messageObserver.observe(messagePanel, { subtree: true, childList: true, characterData: watchEdits, attributeFilter: ["data-id", "data-testid"] });
+    scanMessageNodes(messagePanel);
+}
+
+function scanMessageNodes(node)
+{
+    if (node.nodeType !== 1 || !node.isConnected) return;
+    if (node.matches(messageSelector)) onNewMessageNodeAdded(node);
+    for (const messageNode of node.querySelectorAll(messageSelector)) onNewMessageNodeAdded(messageNode);
+    if (watchEdits) scanForEditedLabels(node);
+}
 
 // The text of the red "Deleted" label on a message (styles.css reads it from a CSS variable)
 function applyDeletedLabel()
@@ -131,11 +232,6 @@ function initialize()
         {
             detail: JSON.stringify(options)
         }));
-
-        // ratify it
-        var optionsMessage = options;
-        optionsMessage.name = "setOptions";
-        safeSendMessage(optionsMessage);
     });
 
     loadAndPushContactRules();
@@ -146,94 +242,49 @@ function initialize()
     mutationObserver = new MutationObserver(onMutationsObserved);
 
     mutationObserver.observe(appElem, { childList: true, subtree: true });
+    onMutationsObserved([]);
 }
 
 function onMutationsObserved(mutations)
 {
     if (shownMenuTooltip && !shownMenuTooltip.target.isConnected) shownMenuTooltip.hide();
 
-    var found = false;
-    for (var i = 0; i < mutations.length; i++)
+    if (!messagePanel?.isConnected)
     {
-        var mutation = mutations[i];
-        var mutationType = mutations[i].type;
-        var addedNodes = mutations[i].addedNodes;
-        var removedNodes = mutations[i].removedNodes;
-
-        // Scan for added nodes
-        for (var j = 0; j < addedNodes.length; j++)
+        messageObserver.disconnect();
+        messagePanel = document.querySelector('[data-testid="conversation-panel-messages"]')
+            || document.getElementsByClassName(UIClassNames.INNER_CHAT_PANEL_CLASS)[0]
+            || document.getElementById("main");
+        if (messagePanel)
         {
-            var addedNode = addedNodes[j];
-            if (addedNode.classList == undefined) continue;
-
-            if (addedNode.getElementsByClassName("two").length > 0)
-            {
-                // main app was added, UI is ready
-                addIconIfNeeded();
-                setTimeout(function () { onMainUIReady(); }, 100);
-
-                found = true;
-                break;
-            }
-            else if (addedNode.nodeName.toLowerCase() == "div" && addedNode.classList.contains(UIClassNames.OUTER_DROPDOWN_CLASS))
-            {
-                // dropdown was opened
-                setTimeout(function ()
-                {
-                    document.dispatchEvent(new CustomEvent('onDropdownOpened', {}));
-
-                }, 200);
-            }
-
-            // Scan for added message nodes and modify if needed
-            function isMessageNode(node)
-            {
-                if (node.childNodes[0] && node.childNodes[0].getAttribute)
-                {
-                    if (node.childNodes[0].getAttribute("data-testid"))
-                        return node.childNodes[0].getAttribute("data-testid").startsWith("conv-msg")
-                }
-
-                return false;
-            }
-            var msgNodes = [];
-            if (isMessageNode(addedNode)) {
-                msgNodes.push(addedNode);
-            }
-            msgNodes.push(...addedNode.querySelectorAll('[data-testid^="conv-msg"]'));
-
-            for (let i = 0; i < msgNodes.length; i++)
-            {
-                const currentNode = msgNodes[i];
-                onNewMessageNodeAdded(currentNode);
-            }
-
-            scanForEditedLabels(addedNode);
+            observeMessages();
+            document.dispatchEvent(new CustomEvent("onPaneChatOpened"));
         }
-
-        
-        // Remove the menu item when the app is removed
-        for (var j = 0; j < removedNodes.length; j++)
-        {
-            var removedNode = removedNodes[j];
-            if (removedNode.classList == undefined) continue;
-            if (removedNode.classList.contains("two"))
-            {
-                // main app was removed, remove our artifacts
-                var menuItem = document.getElementsByClassName("menu-item-incognito")[0];
-                var dropItem = document.getElementsByClassName("drop")[0];
-                if (menuItem != undefined) menuItem.remove();
-                if (dropItem != undefined) dropItem.remove();
-                shownMenuTooltip?.hide();
-
-                found = true;
-                break;
-            }
-
-        }
-        if (found) break;
     }
 
+    if (menuIcon && !menuIcon.isConnected)
+    {
+        quickSettingsClose?.();
+        menuIcon = null;
+        if (mainUI?.isConnected) addIconIfNeeded();
+    }
+    if (!mainUI?.isConnected)
+    {
+        mainUI = document.querySelector(".two");
+        if (mainUI)
+        {
+            addIconIfNeeded();
+            setTimeout(onMainUIReady, 100);
+        }
+    }
+    for (const mutation of mutations)
+    {
+        for (const node of mutation.addedNodes)
+        {
+            if (node.classList?.contains(UIClassNames.OUTER_DROPDOWN_CLASS))
+                setTimeout(() => document.dispatchEvent(new CustomEvent("onDropdownOpened")), 200);
+        }
+    }
 }
 
 function onMainUIReady()
@@ -251,20 +302,23 @@ function onMainUIReady()
     setTimeout(checkInterception, 1000);
 
     // if the menu item is gone somehow after a short period of time (e.g because the layout changes from right-to-left) add it again
-    // TODO: a race can make the icon added twice
     setTimeout(addIconIfNeeded, 1000);
 }
 
+let iconPending = false;
+let menuIcon;
 async function addIconIfNeeded()
 {
-    if (document.getElementsByClassName("menu-item-incognito").length > 0) return; // already added
+    if (iconPending || document.getElementsByClassName("menu-item-incognito").length > 0) return; // already added
     updateUIClassNamesIfNeeded();
 
     var firstMenuItem = document.getElementsByClassName(UIClassNames.MENU_ITEM_CLASS)[0];
     if (firstMenuItem != undefined)
     {
         const label = t("nav.title");
-        var menuItemElem = await generateSVGElement(extensionUrl("images/incognito_gray_24_hollow_9.svg"), UIClassNames.MENU_ITEM_INNER_CLASS, label, 24, "button");
+        iconPending = true;
+        var menuItemElem = await generateSVGElement(extensionUrl("images/incognito_gray_24_hollow_9.svg"), UIClassNames.MENU_ITEM_INNER_CLASS, label, 24, "button")
+            .finally(() => { iconPending = false; });
         if (!firstMenuItem.isConnected || document.getElementsByClassName("menu-item-incognito").length > 0) return;
         menuItemElem.setAttribute("class", UIClassNames.MENU_ITEM_CLASS + " menu-item-incognito");
 
@@ -285,6 +339,7 @@ async function addIconIfNeeded()
             }
         }
         insertionPoint.before(menuItemElem);
+        menuIcon = menuItemElem;
 
         const tooltip = document.createElement("div");
         tooltip.className = "incognito-menu-tooltip";
@@ -501,13 +556,13 @@ function messageIdOfElement(element)
 function scanForEditedLabels(root)
 {
     if (!root || !root.querySelectorAll) return;
-    var candidates = isEditedLabelText(root.textContent) && root.children.length == 0 ? [root] : Array.from(root.querySelectorAll("span"));
+    var candidates = root.children.length == 0 && isEditedLabelText(root.textContent) ? [root] : Array.from(root.querySelectorAll("span"));
     for (var i = 0; i < candidates.length; i++)
     {
         var label = candidates[i];
         if (label.children.length > 0) continue;
         if (!isEditedLabelText(label.textContent)) continue;
-        addOriginalButton(label);
+        if (contactToggleFor(chatJidOfMessageElement(label), "saveEdits", saveEdits)) addOriginalButton(label);
     }
 
     // messages known to be edited get the button even when WhatsApp's label is in a language we do not know
@@ -656,6 +711,7 @@ function addOriginalButton(label)
 // no label found: put the button in the message's meta row (time + ticks), else at the end of the bubble
 function addOriginalButtonToMessage(info)
 {
+    if (!contactToggleFor(chatJidOfMessageElement(info.holder), "saveEdits", saveEdits)) return;
     if (originalButtonsOf(info.holder).length > 0) { keepOneOriginalButton(info.holder, originalButtonsOf(info.holder)[0]); syncOriginalSpacer(info.holder); return; }
     var meta = info.holder.querySelector("[data-testid='msg-meta']");
     var button = makeOriginalButton(info.id);
@@ -669,7 +725,13 @@ document.addEventListener("waIncognitoEdited", function(e)
     var data = JSON.parse(e.detail);
     if (!data.targetId) return;
     editedMessageIds.add(data.targetId);
-    scanForEditedLabels(document.body);
+    if (editedMessageIds.size > 5000) editedMessageIds.delete(editedMessageIds.values().next().value);
+    if (watchEdits && messagePanel)
+    {
+        for (const row of messagePanel.querySelectorAll("[data-id]"))
+            if (messageIdFromDataId(row.getAttribute("data-id")) === data.targetId)
+                addOriginalButtonToMessage({ holder: row, id: data.targetId });
+    }
 });
 
 function formatEditTime(ts)
@@ -942,7 +1004,7 @@ function sendReceiptNow(jid)
 }
 
 
-setInterval(function() { try { ensureConversationHeaderButton(); refreshHidetagState(); scanForEditedLabels(document.getElementById("main")); } catch (e) {} }, 2000);
+setInterval(function() { try { ensureConversationHeaderButton(); refreshHidetagState(); } catch (e) {} }, 2000);
 
 //
 // Hidetag (core/hidetag.js in the page world): a message to a group that mentions every member without any "@name" in the text.
@@ -1989,121 +2051,98 @@ async function generateSVGElement(svgImagePath, clazz="", title="", size=24, rol
 
 function onNewMessageNodeAdded(messageNode)
 {
-    var data_id = messageNode.getAttribute("data-id");
-    if (!data_id) data_id = messageNode.parentElement.parentElement.parentElement.getAttribute("data-id");
-    if (data_id == null) return;
+    const wrapper = messageNode.closest("[data-id]");
+    const dataID = wrapper?.getAttribute("data-id");
+    const previousID = renderedMessages.get(messageNode);
+    if (!dataID || previousID === dataID) return;
 
-    var msgID = data_id.includes("_") ? data_id.split("_")[2] : data_id;
+    const msgID = messageIdFromDataId(dataID);
+    if (!msgID) return;
+    if (previousID)
+    {
+        wrapper.removeAttribute("data-incognito-deleted");
+        wrapper.querySelector(".device-type-image")?.remove();
+        wrapper.querySelector(".incognito-edit-original")?.remove();
+    }
 
-    // check if there are any view-once messages for this message ID
-    // open viewOnce indexedDB
-    restoreViewOnceMessageIfNeeded(messageNode, msgID);
-
-    restoreDeletedMessageIfNeeded(messageNode, msgID);
-
-    markMessageNodeDeviceIfPossible(messageNode, msgID);
+    renderedMessages.set(messageNode, dataID);
+    restoreViewOnceMessageIfNeeded(messageNode, msgID, dataID);
+    restoreDeletedMessageIfNeeded(messageNode, msgID, dataID);
+    markMessageNodeDeviceIfPossible(messageNode, msgID, dataID);
 }
 
-function restoreViewOnceMessageIfNeeded(messageNode, msgID) 
+function messageIdFromDataId(dataID)
 {
-    var viewOnceDBOpenRequest = window.indexedDB.open("viewOnce", 2);
-    viewOnceDBOpenRequest.onupgradeneeded = function (event) 
+    return dataID?.includes("_") ? dataID.split("_")[2] : dataID;
+}
+
+function isCurrentMessageNode(messageNode, dataID)
+{
+    return messageNode.isConnected && messageNode.closest("[data-id]")?.getAttribute("data-id") === dataID;
+}
+
+async function restoreViewOnceMessageIfNeeded(messageNode, msgID, dataID)
+{
+    try
     {
-        const db = event.target.result;
-        var store = db.createObjectStore('msgs', { keyPath: 'id' });
-        console.log('WhatsIncognito: Created viewOnce database.');
-        store.createIndex("id_index", "id");
-    };
-
-    viewOnceDBOpenRequest.onsuccess = function () 
-    {
-        var viewOnceDB = viewOnceDBOpenRequest.result;
-        var keys = viewOnceDB.transaction('msgs', "readonly").objectStore("msgs").getAll();
-        keys.onsuccess = () => {
-            keys.result.forEach((value) => 
-            {
-                if (value.id == msgID) 
-                {
-                    // we found a view-once message for this message ID
-                    // mark the message node as view-once
-                    // get the place that we want to place the link
-                    // this is a bit hacky, if the viewonce is the most recent message displayed it has to use the second one
-                    var viewOnceExplanation = null;
-                    // find all div elements in the message node
-                    var aElements = messageNode.getElementsByTagName("a");
-                    // loop through
-                    for (var i = 0; i < aElements.length; i++) 
-                    {
-                        // if the innerHtml indicates it's the "Learn more" link
-                        if (aElements[i].innerHTML.includes("Learn more")) 
-                        {
-                            // set the viewOnceExplanation to the parent div
-                            viewOnceExplanation = aElements[i].parentElement;
-                        }
-                    }
-                    // set innerHTML to empty
-                    viewOnceExplanation.innerHTML = "";
-                    // if value.dataURI starts with "data:image"
-                    if (value.dataURI.startsWith("data:image")) 
-                    {
-                        // create an image elemnt
-                        var img = document.createElement("img");
-                        // set the source to the value.dataURI
-                        img.src = value.dataURI;
-                        // set the width to 100%
-                        img.style.cssText = "width: 100%;";
-                        // append the image to the viewOnceExplanation
-                        viewOnceExplanation.appendChild(img);
-                    } 
-                    else if (value.dataURI.startsWith("data:video")) 
-                    {
-                        // create a video element
-                        var video = document.createElement("video");
-                        // set the controls to true
-                        video.controls = true;
-                        video.src = value.dataURI;
-                        // append the video to the viewOnceExplanation
-                        viewOnceExplanation.appendChild(video);
-                    } else if (value.dataURI.startsWith("data:audio")) {
-                        // create an audio element
-                        var audio = document.createElement("audio");
-                        // set the controls to true
-                        audio.controls = true;
-                        audio.src = value.dataURI;
-                        // append the audio to the viewOnceExplanation
-                        viewOnceExplanation.appendChild(audio);
-                    }
-
-                    // check if there is a caption stored and render it
-                    if(value.caption != null){
-                        var textSpan = document.createElement("span");
-                        var textSpanStyle = "font-style: normal; color: rgba(241, 241, 242, 0.95); margin-top: 10px; margin-bottom: 10px;";
-                        textSpan.style.cssText = textSpanStyle;
-                        textSpan.className = "copyable-text selectable-text";
-                        textSpan.textContent = value.caption;
-                        viewOnceExplanation.appendChild(textSpan);
-                    }
-
-                    // add a learn more link below that opens a sweetalert
-                    var learnMore = document.createElement("a");
-                    // give it the class of incognito-view-once-learn-more so styles can be applied
-                    learnMore.className = "incognito-view-once-learn-more";
-                    learnMore.href = "#";
-                    learnMore.textContent = t("viewonce.learn");
-                    learnMore.addEventListener("click", function () {
-                        WAModal.fire({
-                            title: t("viewonce.title"),
-                            text: t("viewonce.body"),
-                            icon: "info",
-                            width: 600,
-                            confirmButtonText: t("common.gotIt"),
-                        });
-                    });
-                    viewOnceExplanation.appendChild(learnMore);
-                }
-            });
+        const db = await openMessageArchive("viewOnce");
+        if (!isCurrentMessageNode(messageNode, dataID)) return;
+        const request = db.transaction("msgs", "readonly").objectStore("msgs").get(msgID);
+        request.onsuccess = () =>
+        {
+            if (request.result && isCurrentMessageNode(messageNode, dataID))
+                renderViewOnceMessage(messageNode, request.result);
         };
-    };
+        request.onerror = () => console.error("WAIncognito: Could not read view-once archive", request.error);
+    }
+    catch (error)
+    {
+        console.error("WAIncognito: Could not open view-once archive", error);
+    }
+}
+
+function renderViewOnceMessage(messageNode, value)
+{
+    if (messageNode.querySelector(".incognito-view-once-learn-more")) return;
+    const link = Array.from(messageNode.getElementsByTagName("a")).find(a => a.textContent.includes("Learn more"));
+    const viewOnceExplanation = link?.parentElement;
+    const type = /^data:(image|video|audio)\//.exec(value.dataURI)?.[1];
+    if (!viewOnceExplanation || !type) return;
+
+    const media = document.createElement(type === "image" ? "img" : type);
+    if (type === "image")
+    {
+        media.style.width = "100%";
+        media.alt = value.caption || t("viewonce.title");
+    }
+    else media.controls = true;
+    media.src = value.dataURI;
+    viewOnceExplanation.replaceChildren(media);
+
+    if(value.caption != null){
+        var textSpan = document.createElement("span");
+        var textSpanStyle = "font-style: normal; color: rgba(241, 241, 242, 0.95); margin-top: 10px; margin-bottom: 10px;";
+        textSpan.style.cssText = textSpanStyle;
+        textSpan.className = "copyable-text selectable-text";
+        textSpan.textContent = value.caption;
+        viewOnceExplanation.appendChild(textSpan);
+    }
+
+    var learnMore = document.createElement("a");
+    learnMore.className = "incognito-view-once-learn-more";
+    learnMore.href = "#";
+    learnMore.textContent = t("viewonce.learn");
+    learnMore.addEventListener("click", function (event) {
+        event.preventDefault();
+        WAModal.fire({
+            title: t("viewonce.title"),
+            text: t("viewonce.body"),
+            icon: "info",
+            width: 600,
+            confirmButtonText: t("common.gotIt"),
+        });
+    });
+    viewOnceExplanation.appendChild(learnMore);
 }
 
 // This function gets called on every new message node that gets added to the screen,
@@ -2118,67 +2157,60 @@ function markMessageDeleted(node)
     row.setAttribute("data-incognito-deleted", "true");
 }
 
-function restoreDeletedMessageIfNeeded(messageNode, msgID) 
+async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
 {
-    deletedMessageResponses.waitFor(msgID, function(data)
+    if (!document.dispatchEvent(new CustomEvent("checkBlockedRevoke", { detail: msgID, cancelable: true })))
+        markMessageDeleted(messageNode);
+    try
     {
-        var messageData = data.messageData;
+        const db = await openMessageArchive("deletedMsgs");
+        if (!isCurrentMessageNode(messageNode, dataID)) return;
 
-        if (data.blockedRevoke && messageData == undefined)
+        const transaction = db.transaction("msgs", "readonly");
+        transaction.onabort = () => console.error("WAIncognito: Could not read deleted-message archive", transaction.error);
+        const store = transaction.objectStore("msgs");
+        const request = store.get(msgID);
+        request.onsuccess = () =>
         {
-            // the revoke of this message was blocked this page load; the original may not be in our DB yet (offline backlog): still mark it
-            markMessageDeleted(messageNode);
-            return;
-        }
-
-        var span = document.createElement("span");
-        var textSpan = document.createElement("span");
-        span.className = UIClassNames.DELETED_MESSAGE_SPAN;
-
-        var didFindInDeletedMessagesDB = messageData != undefined;
-        var shouldTryToSyntehesizeMessage  = messageNode.textContent.includes("message was deleted"); // TODO: other locales?
-
-        if (!didFindInDeletedMessagesDB && !shouldTryToSyntehesizeMessage)
-        {
-            // This is just a regular messsage. move on.
-            return;
-        }
-
-        if (didFindInDeletedMessagesDB)
-        {
-            // This message was deleted and we have the original data.
-            markMessageDeleted(messageNode); // mark the message in red
-            
-            if (!shouldTryToSyntehesizeMessage)
+            if (!isCurrentMessageNode(messageNode, dataID)) return;
+            if (request.result)
             {
-                // doesn't loook like a we need to restore anything becuase deletion was blocked already
+                renderDeletedMessage(messageNode, request.result);
                 return;
             }
-        }
 
-        var messageSubElement = messageNode.getElementsByClassName(UIClassNames.CHAT_MESSAGE_INNER_TEXT_DIV)[0]; // oh well
-        if (!messageSubElement) return;
+            const original = store.index("originalID_index").get(msgID);
+            original.onsuccess = () =>
+            {
+                if (isCurrentMessageNode(messageNode, dataID))
+                    renderDeletedMessage(messageNode, original.result);
+            };
+        };
+    }
+    catch (error)
+    {
+        console.error("WAIncognito: Could not open deleted-message archive", error);
+    }
+}
 
-        if (!didFindInDeletedMessagesDB && shouldTryToSyntehesizeMessage)
-        {
-            messageSubElement.textContent = "";
-            textSpan.textContent = t("restore.failed");
-            messageSubElement.appendChild(textSpan);
-            messageSubElement.appendChild(span);
-            markMessageDeleted(messageNode); // mark the message in red
-            return;
-        }
+function renderDeletedMessage(messageNode, messageData)
+{
+    if (messageData) markMessageDeleted(messageNode);
+    if (!messageNode.textContent.includes("message was deleted")) return;
 
-        //
-        // If we reached this point, it means that for some reason we couldn't just block the REVOKE message eariler
-        // This might happen if other stuff were sent in the relevant packet (see onMessageNodeReceived)
-        // So ideally, the following code should be redundant.
-        //
+    var messageSubElement = messageNode.getElementsByClassName(UIClassNames.CHAT_MESSAGE_INNER_TEXT_DIV)[0];
+    if (!messageSubElement) return;
+    if (!messageData)
+    {
+        messageSubElement.textContent = t("restore.failed");
+        var span = document.createElement("span");
+        span.className = UIClassNames.DELETED_MESSAGE_SPAN;
+        messageSubElement.appendChild(span);
+        markMessageDeleted(messageNode);
+        return;
+    }
 
-        // Now try to synthesize the message from the DB (best effort)
-        tryToSynthesizeMessage(messageSubElement, messageData);
-    });
-    document.dispatchEvent(new CustomEvent("getDeletedMessageByID", {detail: JSON.stringify({messageID: msgID})}));
+    tryToSynthesizeMessage(messageSubElement, messageData);
 }
 
 function tryToSynthesizeMessage(messageSubElement, messageData)
@@ -2294,50 +2326,62 @@ function tryToSynthesizeMessage(messageSubElement, messageData)
     messageSubElement.appendChild(textSpan);
 }
 
-function markMessageNodeDeviceIfPossible(messageNode, msgID)
+const deviceIconTemplates = new Map();
+
+async function markMessageNodeDeviceIfPossible(messageNode, msgID, dataID)
 {
-    var isOutgoingMessage = messageNode.className.includes("message-out"); // TODO: this class name does not exist anymore, condition will always be true
-    isOutgoingMessage = messageNode.innerHTML.includes("aria-label=\"You:\"");
-    if (isOutgoingMessage)
+    if (dataID.startsWith("true_") || messageNode.querySelector('[aria-label="You:"]')) return;
+
+    let deviceType;
+    function receiveDeviceType(event)
     {
-        // we don't want to mark our own messages
-        return;
+        const data = JSON.parse(event.detail);
+        if (data.messageID === msgID) deviceType = data.deviceType;
     }
 
-    deviceTypeResponses.waitFor(msgID, async function(data)
+    // The page replies before dispatchEvent returns.
+    document.addEventListener("onDeviceTypeReceived", receiveDeviceType);
+    try
     {
-        var messageID = data.messageID;
-        var deviceType = data.deviceType;
+        document.dispatchEvent(new CustomEvent("getDeviceTypeForMessage", {detail: JSON.stringify({messageID: msgID, chatJid: chatJidOfMessageElement(messageNode)})}));
+    }
+    finally
+    {
+        document.removeEventListener("onDeviceTypeReceived", receiveDeviceType);
+    }
 
-        var possibleNodes = document.querySelectorAll('[data-id*="' + messageID +'"]');
-        if (possibleNodes.length > 0 )
-            messageNode = possibleNodes[0].childNodes[0];
+    if (deviceType !== "computer" && deviceType !== "phone") return;
+    try
+    {
+        if (!deviceIconTemplates.has(deviceType))
+        {
+            const template = generateSVGElement(extensionUrl("images/" + deviceType + ".svg"), "", t("device.title", { device: t("device." + deviceType) }), 19)
+                .catch(error =>
+                {
+                    deviceIconTemplates.delete(deviceType);
+                    throw error;
+                });
+            deviceIconTemplates.set(deviceType, template);
+        }
+        const template = await deviceIconTemplates.get(deviceType);
+        if (!isCurrentMessageNode(messageNode, dataID)) return;
 
-        if (messageNode.getElementsByClassName("device-type-image").length > 0) return;
-        
-        var imageURL = "";
-        if (deviceType == "computer")
-            imageURL = extensionUrl("images/computer.svg");
-        else if (deviceType == "phone")
-            imageURL = extensionUrl("images/phone.svg");
-        else
-            return;
-
-        var imageElement = await generateSVGElement(imageURL, "", t("device.title", { device: t(deviceType == "computer" ? "device.computer" : "device.phone") }), 19);
+        const target = messageNode.closest("[data-id]").firstElementChild || messageNode;
+        if (target.querySelector(".device-type-image")) return;
+        const imageElement = template.cloneNode(true);
         imageElement.className = "device-type-image";
 
-        var topMessageNode = messageNode.parentNode.parentNode.parentNode;
-        var previousNode = topMessageNode.previousElementSibling;
-        var possibleAvatarElement = previousNode ? previousNode : topMessageNode;
-
-        if (possibleAvatarElement.innerHTML.includes("chat-profile-picture") || possibleAvatarElement.innerHTML.includes("Open chat details"))
-        {
+        const topMessageNode = target.parentElement?.parentElement?.parentElement;
+        const avatar = topMessageNode?.previousElementSibling || topMessageNode;
+        if (avatar?.querySelector('.chat-profile-picture, [data-testid="chat-profile-picture"], [aria-label="Open chat details"], [title="Open chat details"]'))
             imageElement.className += " below-profile-picture";
-        }
 
-        messageNode.insertBefore(imageElement, messageNode.firstChild);
-    });
-    document.dispatchEvent(new CustomEvent("getDeviceTypeForMessage", {detail: JSON.stringify({messageID: msgID, chatJid: chatJidOfMessageElement(messageNode)})}));
+        target.insertBefore(imageElement, target.firstChild);
+    }
+    catch (error)
+    {
+        console.error("WAIncognito: Could not display message device", error);
+    }
 }
 
 function checkInterception()
@@ -2391,3 +2435,5 @@ function updateUIClassNamesIfNeeded()
     }
 
 }
+
+initialize();

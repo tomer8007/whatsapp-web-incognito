@@ -1032,3 +1032,47 @@ body #main[data-incognito-noblur~="avatars"] header img
 }
 .wam-quick-row:hover { background: var(--WDS-surface-highlight, rgba(128, 128, 128, 0.2)); }
 .wam-quick-more { justify-content: center; margin-top: 4px; border-top: 1px solid rgba(128, 128, 128, 0.25); border-radius: 0 0 10px 10px; color: var(--WDS-accent, #21c063); font-weight: 500; }
+
+/* shortcut: match the home shortcut's clip path, update the selector if WhatsApp changes the glyph. */
+:root[data-incognito-hide-meta-ai] button:has(svg [clip-path*="LogoMetaAiColor" i]),
+:root[data-incognito-hide-meta-ai] button[data-navbar-item="true"][aria-label="Meta AI" i],
+/* The sidebar's outer span can still trigger the tooltip when only the button is hidden. */
+:root[data-incognito-hide-meta-ai] span:has(> div > button[data-navbar-item="true"][aria-label="Meta AI" i])
+{
+    display: none !important;
+}
+
+:root[data-incognito-accent]
+{
+    --incognito-accent-soft-theme-rgb: var(--incognito-accent-soft-rgb);
+    --incognito-accent-strong-theme-rgb: var(--incognito-accent-strong-rgb);
+}
+
+:root[data-incognito-accent]:is(.dark, :has(body.dark, .web.dark))
+{
+    --incognito-accent-soft-theme-rgb: var(--incognito-accent-soft-dark-rgb);
+    --incognito-accent-strong-theme-rgb: var(--incognito-accent-strong-dark-rgb);
+}
+
+:root[data-incognito-accent],
+:root[data-incognito-accent] :is(.x1yxlj09, .color-refresh, .xj6uduu, .x8mwjyx, .x1h89ln0, .xul6ihk, .x1646n1n, .x8rilwt, .xfmqtgv, body.dark, .web.dark)
+{
+    --WDS-accent-RGB: var(--incognito-accent-rgb) !important;
+    --WDS-accent: rgb(var(--WDS-accent-RGB)) !important;
+    --WDS-accent-deemphasized-RGB: var(--incognito-accent-soft-theme-rgb) !important;
+    --WDS-accent-deemphasized: rgb(var(--WDS-accent-deemphasized-RGB)) !important;
+    --WDS-accent-emphasized-RGB: var(--incognito-accent-strong-theme-rgb) !important;
+    --WDS-accent-emphasized: rgb(var(--WDS-accent-emphasized-RGB)) !important;
+    --WDS-content-on-accent-RGB: var(--incognito-accent-text-rgb) !important;
+    --WDS-content-on-accent: rgb(var(--WDS-content-on-accent-RGB)) !important;
+    --WDS-content-action-emphasized-RGB: var(--WDS-accent-emphasized-RGB) !important;
+    --WDS-content-action-emphasized: var(--WDS-accent-emphasized) !important;
+    --WDS-content-external-link-RGB: var(--WDS-accent-emphasized-RGB) !important;
+    --WDS-content-external-link: var(--WDS-accent-emphasized) !important;
+    --WDS-components-filter-surface-selected-RGB: var(--WDS-accent-deemphasized-RGB) !important;
+    --WDS-components-filter-surface-selected: var(--WDS-accent-deemphasized) !important;
+    --WDS-persistent-always-branded-RGB: var(--WDS-accent-RGB) !important;
+    --WDS-persistent-always-branded: rgba(var(--WDS-persistent-always-branded-RGB), var(--incognito-branded-opacity, 1)) !important;
+    --WDS-persistent-activity-indicator-RGB: var(--WDS-accent-RGB) !important;
+    --WDS-persistent-activity-indicator: var(--WDS-accent) !important;
+}

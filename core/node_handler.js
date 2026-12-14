@@ -88,17 +88,8 @@ NodeHandler.isSentNodeAllowed = function (node)
             case "read":
             case "receipt":
 
-                var isReadReceiptAllowed = exceptionsList.includes(jid);
-                if (isReadReceiptAllowed)
+                if (readReceiptExceptions.get(jid)?.expiresAt > Date.now())
                 {
-                    // this is the user trying to send out a read receipt.
-                    console.log("WhatsIncongito: Allowing read receipt to " + jid);
-
-                    // exceptions are one-time operation, so remove it from the list after some time
-                    setTimeout(function() {
-                        exceptionsList = exceptionsList.filter(i => i !== jid);
-                    }, 2000);
-
                     return true;
                 }
                 else
@@ -114,7 +105,9 @@ NodeHandler.isSentNodeAllowed = function (node)
                     if (window.WhatsAppAPI && WhatsAppAPI.Communication)
                     {
                         WhatsAppAPI.Communication.ackHandlers = WhatsAppAPI.Communication.ackHandlers.filter(ack => {
-                            var isMatch = (ack.stanza && ack.stanza.attrs && ack.stanza.attrs.type == "read" && ack.stanza.attrs.to.toString() == jid);
+                            const attrs = ack.stanza?.attrs;
+                            const isMatch = attrs?.type === "read" && attrs.to && normalizeJID(attrs.to.toString()) === jid
+                                && (attrs.id == null || data.id == null || attrs.id === data.id);
                             if (isMatch) {
                                 
                                 if (typeof ack.reject === "function") ack.reject(new Error("Blocked by WAIncognito"));
@@ -248,10 +241,8 @@ NodeHandler.interceptReceivedNode = async function (node)
 
 NodeHandler.onReceivedMessageNode = async function(messageNode)
 {
-    var isAllowed = true;
-
     var messageId = messageNode.attrs["id"];
-    var remoteJid = messageNode.attrs["from"];
+    var remoteJid = messageNode.attrs.from || messageNode.attrs.jid;
     var participant = messageNode.attrs["participant"];
     participant = participant ? participant : remoteJid;
     participant = participant.toString();
@@ -267,85 +258,33 @@ NodeHandler.onReceivedMessageNode = async function(messageNode)
     // check for device type
     var looksLikePhone = participant.includes(":0@") || !participant.includes(":");
     var deviceType = looksLikePhone ? "phone" : "computer";
-    deviceTypesPerMessage[messageId] = deviceType;
-
-    var e2eMessagesAllowedStatus = [];
-
-    // Decrypt the inner messages and decide if we want to block some of them
-    var e2eMessages = await MultiDevice.decryptE2EMessagesFromMessageNode(messageNode);
-    for (var i = 0; i < e2eMessages.length ;i++)
+    if (messageId && NodeHandler.contactToggle(remoteJid.toString(), "showDeviceTypes", showDeviceTypesEnabled))
     {
-        var e2eMessage = e2eMessages[i];
-        var isE2EMessageAllowed = await NodeHandler.onReceivedE2EMessage(messageNode, e2eMessage);
-        e2eMessagesAllowedStatus.push({e2eMessage: e2eMessage, isAllowed: isE2EMessageAllowed, indexInEncNodes : i});
+        deviceTypesPerMessage.set(messageId, deviceType);
+        if (deviceTypesPerMessage.size > 10000) deviceTypesPerMessage.delete(deviceTypesPerMessage.keys().next().value);
     }
 
-    var numOfE2EMessagesBlocked = e2eMessagesAllowedStatus.filter(status => !status.isAllowed).length;
-    if (numOfE2EMessagesBlocked > 0)
+    const blockedNodes = new Set();
+    const decrypted = await MultiDevice.decryptE2EMessagesFromMessageNode(messageNode);
+    for (const { message, encryptedNode } of decrypted)
     {
-        console.log("WhatsIncogito: Blocking incoming REVOKE message node.");
-        isAllowed = false;
+        if (!await NodeHandler.onReceivedE2EMessage(messageNode, message))
+            blockedNodes.add(encryptedNode);
     }
 
-    if (WAdebugMode && e2eMessages.length > 0)
+    if (WAdebugMode && decrypted.length)
     {
         console.log("Got messages:");
-        console.log(e2eMessages);
+        console.log(decrypted.map(entry => entry.message));
     }
+    if (!blockedNodes.size) return [true, messageNode];
 
-    //
-    // Now, edit the message node so that "enc" sub-nodes that we don't like will be ignored by the original WA client
-    //
-
-    var modifiedMessageNode = messageNode;
-    
-    if (!isAllowed)
-    {
-        modifiedMessageNode = deepClone(messageNode);
-        modifiedMessageNode.content = [];
-
-        var indexOfEncNode = 0;
-        for (var i = 0; i < messageNode.content.length; i++)
-        {
-            var node = messageNode.content[i];
-            if (node.tag != "enc") 
-            {
-                modifiedMessageNode.content.push(node);
-                continue;
-            }
-    
-            // Check if this specific "enc" message node is allowed, as was decided previously.
-            var isNodeAllowed = true;
-            for (var status of e2eMessagesAllowedStatus)
-            {
-                if (!status.isAllowed && status.indexInEncNodes == indexOfEncNode)
-                {
-                    isNodeAllowed = false;
-                }
-            }
-
-            // If the "enc" is allowed, include it in our modified clone  
-            if (isNodeAllowed)
-            {
-                modifiedMessageNode.content.push(node);
-            }
-            else
-            {
-                // TODO: simply removing the <enc> from the <message> might result in WhatsApp saying "[WhatsApp LOG] failedParsingMessage: '....' (XmppParsingFailure)"
-                //      and uploading logs. We could find a better way to edit the message
-                
-            }
-    
-            indexOfEncNode++;
-        }
-    }
-
-    return [isAllowed, modifiedMessageNode];
+    console.log("WhatsIncogito: Blocking incoming REVOKE message node.");
+    return [false, { ...messageNode, content: messageNode.content.filter(node => !blockedNodes.has(node)) }];
 }
 
 NodeHandler.onReceivedE2EMessage = async function(messageNode, e2eMessage)
 {
-    var isAllowed = true;
     var remoteJid = null;
     var participant = null;
     var messageId = null;
@@ -355,11 +294,13 @@ NodeHandler.onReceivedE2EMessage = async function(messageNode, e2eMessage)
     {
         messageId = messageNode.attrs["id"];
 
-        remoteJid = messageNode.attrs["from"].toString();
+        remoteJid = messageNode.attrs.from?.toString();
         participant = messageNode.attrs["participant"];
         participant = participant ? participant : remoteJid;
 
-        isStatusNode = remoteJid == STATUS_BROADCAST_JID;
+        isStatusNode = remoteJid == STATUS_BROADCAST_JID || messageNode.attrs.jid?.toString() === STATUS_BROADCAST_JID
+            || e2eMessage.protocolMessage?.key?.remoteJid === STATUS_BROADCAST_JID;
+        if (isStatusNode) remoteJid = STATUS_BROADCAST_JID;
 
         // (for a status, "from" is status@broadcast and the sender is the participant: keep it that way)
         if (messageNode.attrs["sender_pn"] != null && !isStatusNode)
@@ -369,10 +310,10 @@ NodeHandler.onReceivedE2EMessage = async function(messageNode, e2eMessage)
         }
     }
 
-    var isRevokeMessage = NodeHandler.checkForMessageDeletionNode(e2eMessage, messageId, remoteJid, participant ? participant.toString() : null);
+    var blockedRevoke = NodeHandler.checkForMessageDeletionNode(e2eMessage, messageId, remoteJid, participant ? participant.toString() : null);
     try
     {
-        await interceptViewOnceMessages(e2eMessage, messageId);
+        interceptViewOnceMessages(e2eMessage, messageId);
     }
     catch (exception)
     {
@@ -384,19 +325,7 @@ NodeHandler.onReceivedE2EMessage = async function(messageNode, e2eMessage)
     NodeHandler.trackEdits(e2eMessage, messageId, remoteJid);
     NodeHandler.keepEphemeral(e2eMessage, messageId, remoteJid, participant ? participant.toString() : remoteJid);
 
-    var shouldBlock = NodeHandler.shouldBlockRevoke(remoteJid);
-    if (!shouldBlock)
-    {
-        isAllowed = true;
-    }
-    else if (isRevokeMessage)
-    {
-        console.log("WhatsIncognito: --- Detected message REVOKE action! ---");
-        isAllowed = false;
-    }
-
-
-    return isAllowed;
+    return !blockedRevoke;
 }
 
 // Revokes in chats are blocked with "saveDeletedMsgs". Revokes of statuses are blocked with "saveDeletedStatus" or "saveDeletedMsgs".
@@ -421,11 +350,11 @@ NodeHandler.checkForMessageDeletionNode = function(message, messageId, remoteJid
     //
     // Check if this is a message deletion node
     //
-    var messageRevokeValue = Message.ProtocolMessage.Type.REVOKE.value;
-    if (message && message.protocolMessage && message.protocolMessage.type == messageRevokeValue)
+    if (message?.protocolMessage && message.protocolMessage.type == Message.ProtocolMessage.Type.REVOKE.value)
     {
-        var deletedMessageId = message.protocolMessage.key.id;
-        if (NodeHandler.shouldBlockRevoke(remoteJid))
+        var deletedMessageId = message.protocolMessage.key?.id;
+        if (!NodeHandler.shouldBlockRevoke(remoteJid)) return false;
+        if (deletedMessageId)
         {
             onDeletionMessageBlocked(message, remoteJid, messageId, deletedMessageId, participant);
         }
@@ -494,19 +423,23 @@ NodeHandler.processEdit = async function(edit, remoteJid, options)
     var duplicate = !!(original && previous && previous.text === original.text && ts - previous.ts < EDIT_DUPLICATE_WINDOW_MS);
     if (duplicate) return;
 
-    document.dispatchEvent(new CustomEvent("waIncognitoEdited", { detail: JSON.stringify({ targetId: edit.targetId }) }));
-
     var newText = edit.newText;
     var samePreview = original && newText != null && newText === original.text; // e.g. a link preview update
     var record = null;
 
     if (original && !samePreview && options.saveEdits)
     {
+        document.dispatchEvent(new CustomEvent("waIncognitoEdited", { detail: JSON.stringify({ targetId: edit.targetId }) }));
         record = { kind: "edit", id: "edit:" + edit.targetId + ":" + ts, targetId: edit.targetId, original: original.text,
                    newText: newText, ts: ts, originalTs: original.ts, chatJid: remoteJid };
         saveArchiveRecord(record, "edits").catch(function() { console.warn("WAIncognito: could not save the original of an edited message"); });
     }
-    if (original) NodeHandler.lastEditBefore.set(edit.targetId, { text: original.text, ts: ts });
+    if (original)
+    {
+        NodeHandler.lastEditBefore.set(edit.targetId, { text: original.text, ts: ts });
+        if (NodeHandler.lastEditBefore.size > EDIT_TRACKER_MAX_ENTRIES)
+            NodeHandler.lastEditBefore.delete(NodeHandler.lastEditBefore.keys().next().value);
+    }
 
     // a secret edit has no text: watch the message model until WhatsApp shows the edited body
     if (newText == null && original && chat)

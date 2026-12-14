@@ -108,6 +108,13 @@ var SETTINGS_CATEGORIES = [
             { type: "note", textKey: "note.statusBulk" },
         ] },
       ] },
+    { id: "misc", icon: "tool",
+      sections: [
+        { titleKey: "sec.appearance", items: [
+            { type: "color", key: "accentColor", icon: "monitor" },
+            { type: "toggle", key: "hideMetaAI", icon: "eyeOff" },
+        ] },
+      ] },
     { id: "diagnostics", icon: "activity",
       sections: [ { titleKey: "sec.results", items: [ { type: "diagnostics" } ] } ] },
 ];
@@ -403,6 +410,32 @@ function openSettingsDialog(initial)
             setOptionFromMenu(item.key, input.checked);
             if (item.onChange) item.onChange(input.checked);
         });
+        return row;
+    }
+
+    function renderColor(item)
+    {
+        var row = rowShell(item);
+        var input = make("input");
+        input.type = "color";
+        input.setAttribute("aria-label", labelFor(item));
+        var reset = make("button", "wam-btn", t("accent.reset"));
+        reset.type = "button";
+        function display(value)
+        {
+            input.value = value || "#1daa61";
+            reset.disabled = !value;
+        }
+        function save(value)
+        {
+            display(value);
+            options[item.key] = value;
+            setOptionFromMenu(item.key, value);
+        }
+        display(parseOptionValue(item.key, optionValue(item.key)));
+        input.addEventListener("change", () => save(input.value));
+        reset.addEventListener("click", () => save(""));
+        row.append(input, reset);
         return row;
     }
 
@@ -856,7 +889,7 @@ function openSettingsDialog(initial)
     }
 
     var renderers = {
-        toggle: renderToggle, number: renderNumber, action: renderAction, note: renderNote,
+        toggle: renderToggle, color: renderColor, number: renderNumber, action: renderAction, note: renderNote,
         contacts: renderContacts,
         "scheduled-receipts": renderScheduledReceipts,
         "scheduled-messages": renderScheduledMessages, diagnostics: renderDiagnostics,

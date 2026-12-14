@@ -12,16 +12,13 @@ var saveDeletedMsgsHookEnabled = false;
 var optionsReceivedAt = null;
 var showDeviceTypesEnabled = true;
 var autoReceiptOnReplay = true;
-var safetyDelay = 0;
 
 var STATUS_BROADCAST_JID = "status@broadcast";
 
 var isInitializing = true;
-var exceptionsList = [];
-var blinkingChats = {};
-var chats = {};
-var blockedChats = {};
-var deviceTypesPerMessage = {};
+var readReceiptExceptions = new Map();
+var blockedChats = new Map();
+var deviceTypesPerMessage = new Map();
 
 // the first frames after startup can arrive before WhatsApp's modules are loaded: log that once, as a note, not an error per frame
 var notReadyLogged = false;
@@ -212,7 +209,7 @@ wsHook.after = function (messageEvent, url)
 
 // Ids (only ids) of the messages whose revoke we blocked this page load. The row of such a message may be rendered long after the
 // block (offline backlog: the original and its revoke arrive in one packet), so the "Deleted" mark must not depend on the row
-// existing at block time: see markBlockedRevokeRows (re-tried) and the getDeletedMessageByID answer (injected_ui.js).
+// existing at block time: see markBlockedRevokeRows (re-tried) and the checkBlockedRevoke answer (injected_ui.js).
 var blockedRevokedIds = new Set();
 var BLOCKED_REVOKED_IDS_CAP = 2000;
 var BLOCKED_REVOKE_REMARK_DELAYS_MS = [1000, 3000, 6000, 10000];
@@ -241,7 +238,8 @@ function markBlockedRevokeRows(deletedMessageId, remoteJid)
 function onDeletionMessageBlocked(message, remoteJid, messageId, deletedMessageId, participant)
 {
     var isStatus = remoteJid == STATUS_BROADCAST_JID;
-    if (!isStatus) rememberBlockedRevoke(deletedMessageId);
+    if (isStatus) recordBlockedStatusDeletion(deletedMessageId);
+    else rememberBlockedRevoke(deletedMessageId);
 
     // do GUI operations after a small timeout. TODO: move it to injected_ui.js
     setTimeout(function()
@@ -407,7 +405,7 @@ async function findDeletedMessageAndSaveContents(message, remoteJid, messageId, 
         var statusMessage = findStatusMessage(participant, deletedMessageId);
         if (statusMessage)
         {
-            saveDeletedMessage(statusMessage, { participant: participant, remoteJid: remoteJid }, messageId, "status");
+            await saveDeletedMessage(statusMessage, { participant: participant, remoteJid: remoteJid }, messageId, "status");
             return;
         }
     }
@@ -466,7 +464,7 @@ async function findDeletedMessageAndSaveContents(message, remoteJid, messageId, 
 async function saveDeletedMessage(deletedMessage, deletedMessageKey, revokeMessageID, kind = "deleted")
 {
     // Determine author data
-    var author = deletedMessageKey.participant.split("@")[0].split(":")[0]
+    var author = String(deletedMessageKey.participant || "").split("@")[0].split(":")[0]
     if (author == "")
     {
         // maybe it's an @lid or @g.us
@@ -555,94 +553,85 @@ async function saveDeletedMessage(deletedMessage, deletedMessageKey, revokeMessa
 // View once feature
 //
 
-async function interceptViewOnceMessages(e2eMessage, messageId) 
+const pendingViewOnceMedia = new Set();
+let viewOnceMediaQueue = Promise.resolve();
+
+function interceptViewOnceMessages(e2eMessage, messageId)
 {
-    if (e2eMessage.viewOnceMessageV2 !== null || e2eMessage.viewOnceMessageV2Extension !== null) 
+    if (!messageId || pendingViewOnceMedia.has(messageId)) return;
+    const wrapped = e2eMessage.viewOnceMessageV2?.message;
+    const media = wrapped?.imageMessage ?? wrapped?.videoMessage ?? e2eMessage.viewOnceMessageV2Extension?.message?.audioMessage;
+    if (!media?.directPath || !media.mimetype || !media.fileEncSha256 || !media.fileSha256 || !media.mediaKey) return;
+    const { directPath, mimetype, fileEncSha256, fileSha256, mediaKey, caption } = media;
+    const type = wrapped?.imageMessage ? "image" : wrapped?.videoMessage ? "video" : "audio";
+
+    // Serialize media downloads separately so frames keep flowing without accumulating downloaded files.
+    pendingViewOnceMedia.add(messageId);
+    viewOnceMediaQueue = viewOnceMediaQueue
+        .then(() => saveViewOnceMedia({ directPath, mimetype, fileEncSha256, fileSha256, mediaKey, caption, type }, messageId))
+        .catch(error => console.warn("WAIncognito: Could not save view-once media", error))
+        .finally(() => pendingViewOnceMedia.delete(messageId));
+}
+
+async function saveViewOnceMedia(media, messageId)
+{
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timeout;
+    const deadline = new Promise((resolve, reject) =>
     {
-        var retrievedMsg = {};
-        var type = "";
-        if (e2eMessage.viewOnceMessageV2 !== null)
+        timeout = setTimeout(() =>
         {
-            if (e2eMessage.viewOnceMessageV2.message.imageMessage !== null) 
-            {
-                retrievedMsg = e2eMessage.viewOnceMessageV2.message.imageMessage;
-                type = "image";
-            }
-            else if (e2eMessage.viewOnceMessageV2.message.videoMessage !== null) 
-            {
-                retrievedMsg = e2eMessage.viewOnceMessageV2.message.videoMessage;
-                type = "video";
-            }
-            else
-            {
-                throw new Error("Unknown viewOnceMessageV2 type");
-            }
-        }
-        else if (e2eMessage.viewOnceMessageV2Extension?.message?.audioMessage !== null) 
-        {
-            retrievedMsg = e2eMessage.viewOnceMessageV2Extension.message.audioMessage;
-            type = "audio";
-        }
-        else 
-        {
-            throw new Error("Unknown viewOnceMessageV2 or viewOnceMessageV2Extension type");
-        }
-        const mediaKeyEncoded = btoa(String.fromCharCode.apply(null, retrievedMsg.mediaKey));
-        const encodedencFileHash = btoa(String.fromCharCode.apply(null, retrievedMsg.fileEncSha256));
-        const encodedfileSha256 = btoa(String.fromCharCode.apply(null, retrievedMsg.fileSha256));
-        
-        if (window.WhatsAppAPI !== undefined)
-        {
-            const decryptedData = await WhatsAppAPI.downloadManager.downloadAndMaybeDecrypt({
-                directPath: retrievedMsg.directPath,
-                encFilehash: encodedencFileHash, filehash: encodedfileSha256, mediaKey: mediaKeyEncoded,
-                type: type, signal: (new AbortController).signal
-            });
-
-            var body = arrayBufferToBase64(decryptedData);
-            var dataURI = "data:" + retrievedMsg.mimetype + ";base64," + body;
-            var caption = retrievedMsg.caption;
-            // store in indexedDB called "view-once" messageID and dataURI 
-            var viewOnceDBOpenRequest = indexedDB.open("viewOnce", 2);
-            viewOnceDBOpenRequest.onupgradeneeded = function (event) {
-                const db = event.target.result;
-                var store = db.createObjectStore('msgs', { keyPath: 'id' });
-                if (WAdebugMode) {
-                    console.log('WhatsIncognito: Deleted messages database generated');
-                }
-                store.createIndex("id_index", "id");
-            };
-            viewOnceDBOpenRequest.onerror = function (e) {
-                console.error("WhatsIncognito: Error opening database");
-                console.error("Error", viewOnceDBOpenRequest);
-                console.error(e);
-            };
-            viewOnceDBOpenRequest.onsuccess = () => {
-                var viewOnceDB = viewOnceDBOpenRequest.result;
-                var viewOnceTranscation = viewOnceDB.transaction('msgs', "readwrite");
-                var viewOnceRequest = viewOnceTranscation.objectStore("msgs").add({ id: messageId, dataURI: dataURI, caption});
-                viewOnceRequest.onerror = (e) => {
-                    if (viewOnceRequest.error.name == "ConstraintError") {
-                        if (WAdebugMode) {
-                            console.log("WhatsIncognito: Not saving message becuase the message ID already exists");
-                        }
-                    }
-
-                    else {
-                        console.warn("WhatsIncognito: Unexpected error saving deleted message");
-                    }
-                };
-            };
-        }
-        else
-        {
-            // retry in 5 seconds
-            // don't know why it's 5 seconds, but that's what is done for decrypting deleted messages 
-            setTimeout(function(){
-                interceptViewOnceMessages(e2eMessage, messageId)
-            }, 5000);
-        }
+            const error = new Error("View-once media save timed out");
+            reject(error);
+            controller.abort(error);
+        }, 60000);
+    });
+    try
+    {
+        await Promise.race([deadline, archiveViewOnceMedia(media, messageId, signal)]);
     }
+    finally
+    {
+        clearTimeout(timeout);
+    }
+}
+
+async function archiveViewOnceMedia(media, messageId, signal)
+{
+    const db = await openMessageArchive("viewOnce");
+    signal.throwIfAborted();
+    while (!window.WhatsAppAPI?.downloadManager?.downloadAndMaybeDecrypt)
+    {
+        await sleep(5000);
+        signal.throwIfAborted();
+    }
+    const decryptedData = await window.WhatsAppAPI.downloadManager.downloadAndMaybeDecrypt({
+        directPath: media.directPath,
+        encFilehash: btoa(String.fromCharCode(...media.fileEncSha256)),
+        filehash: btoa(String.fromCharCode(...media.fileSha256)),
+        mediaKey: btoa(String.fromCharCode(...media.mediaKey)),
+        type: media.type,
+        signal
+    });
+    signal.throwIfAborted();
+
+    const dataURI = "data:" + media.mimetype + ";base64," + arrayBufferToBase64(decryptedData);
+    await new Promise((resolve, reject) =>
+    {
+        const transaction = db.transaction("msgs", "readwrite");
+        const request = transaction.objectStore("msgs").add({ id: messageId, dataURI, caption: media.caption });
+        transaction.oncomplete = () =>
+        {
+            document.dispatchEvent(new CustomEvent("onViewOnceMediaSaved", { detail: messageId }));
+            resolve();
+        };
+        transaction.onabort = () =>
+        {
+            if (request.error?.name === "ConstraintError") resolve();
+            else reject(transaction.error);
+        };
+    });
 }
 
 
@@ -656,7 +645,8 @@ async function decryptE2EMessagesFromNode(node)
     // decrypt the signal message
     try
     {
-        return MultiDevice.decryptE2EMessagesFromMessageNode(node);
+        const decrypted = await MultiDevice.decryptE2EMessagesFromMessageNode(node);
+        return decrypted.map(entry => entry.message);
     }
     catch (exception)
     {
@@ -786,14 +776,7 @@ async function loadEphemeralRecord(id)
     });
 }
 
-// The id of the status shown in the status viewer, from the props of its React fibers. null when not found.
 var statusViewerIdResolutions = 0;
-function findStatusMessageIdInFiber(fiber)
-{
-    var message = findStatusMessageInFiber(fiber);
-    return message ? message.id.id : null;
-}
-
 // The message model of the status shown in the status viewer, from the props of its React fibers. null when not found.
 function findStatusMessageInFiber(fiber)
 {
@@ -809,26 +792,6 @@ function findStatusMessageInFiber(fiber)
         }
     }
     return null;
-}
-
-// Is there an archived copy of this message id? Never throws.
-async function isMessageArchived(messageId)
-{
-    try
-    {
-        var db = window.deletedMessagesDB;
-        if (!db || !db.objectStoreNames.contains("msgs")) return false;
-        return await new Promise(function(resolve)
-        {
-            var request = db.transaction("msgs", "readonly").objectStore("msgs").get(messageId);
-            request.onsuccess = function() { resolve(request.result != null); };
-            request.onerror = function() { resolve(false); };
-        });
-    }
-    catch (e)
-    {
-        return false;
-    }
 }
 
 // Sends a text message through WhatsApp's own send function (found with findExport). -> {ok, error?}. Never throws.
@@ -1007,40 +970,6 @@ function hookLogs()
 
 // Schema of the plaintext `deletedMsgs` DB.
 //   v1: msgs   v2: msgs.originalID_index   v3: edits + ephemeral stores
-// The stores are created whenever they are missing, whatever the old version says, because some users
-// have a v3 database that was bumped without the new stores. See openDatabaseHealing (core/idb_open.js).
-var DELETED_MSGS_DB_VERSION = 3;
-
-function upgradeDeletedMsgsDB(db, txn, oldVersion)
-{
-    if (!db.objectStoreNames.contains('msgs'))
-    {
-        var store = db.createObjectStore('msgs', { keyPath: 'id' });
-        console.log('WhatsIncognito: Deleted messages database generated');
-        store.createIndex("originalID_index", "originalID");
-    }
-    else if (oldVersion < 2 && txn)
-    {
-        txn.objectStore("msgs").createIndex("originalID_index", "originalID");
-    }
-
-    if (!db.objectStoreNames.contains("edits"))
-    {
-        var edits = db.createObjectStore('edits', { keyPath: 'id' });
-        edits.createIndex("targetId_index", "targetId");
-    }
-    if (!db.objectStoreNames.contains("ephemeral"))
-    {
-        var ephemeral = db.createObjectStore('ephemeral', { keyPath: 'id' });
-        ephemeral.createIndex("chatJid_index", "chatJid");
-    }
-}
-
-function isDeletedMsgsDBHealthy(db)
-{
-    return db.objectStoreNames.contains("msgs") && db.objectStoreNames.contains("edits") && db.objectStoreNames.contains("ephemeral");
-}
-
 function initializeDeletedMessagesDB()
 {
     return openDatabaseHealing({
@@ -1086,3 +1015,6 @@ async function checkNodeEncoderSanity(originalFrame, isIncoming=false)
         //debugger;
     }
 }
+// Tell the isolated world (ui.js) that this listener side is ready, so it sends the options and contact rules again
+// (the first push may have happened before our listeners existed).
+setTimeout(function() { try { document.dispatchEvent(new CustomEvent('waIncognitoPageReady')); } catch (e) { /* best effort */ } }, 0);
