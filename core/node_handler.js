@@ -267,17 +267,17 @@ NodeHandler.onReceivedMessageNode = async function(messageNode)
     }
 
     const blockedNodes = new Set();
-    const decrypted = await MultiDevice.decryptE2EMessagesFromMessageNode(messageNode);
-    for (const { message, encryptedNode } of decrypted)
+    const e2eMessages = await MultiDevice.decryptE2EMessagesFromMessageNode(messageNode);
+    for (const { message, encryptedNode } of e2eMessages)
     {
         if (!await NodeHandler.onReceivedE2EMessage(messageNode, message))
             blockedNodes.add(encryptedNode);
     }
 
-    if (WAdebugMode && decrypted.length)
+    if (WAdebugMode && e2eMessages.length)
     {
         console.log("Got messages:");
-        console.log(decrypted.map(entry => entry.message));
+        console.log(e2eMessages.map(entry => entry.message));
     }
     if (!blockedNodes.size) return [true, messageNode];
 
