@@ -170,10 +170,8 @@ const messageObserver = new MutationObserver(records =>
 {
     for (const record of records)
     {
-        if (record.type === "attributes") scanMessageNodes(record.target);
+        if (record.type !== "childList") scanMessageNodes(record.target);
         else for (const node of record.addedNodes) scanMessageNodes(node);
-        if (watchEdits && (record.type === "characterData" || record.type === "childList" && record.target.tagName === "SPAN"))
-            scanForEditedLabels(record.type === "characterData" ? record.target.parentElement : record.target);
     }
 });
 
@@ -198,7 +196,11 @@ function observeMessages()
 
 function scanMessageNodes(node)
 {
-    if (node.nodeType !== 1 || !node.isConnected) return;
+    if (!node.isConnected) return;
+    if (node.nodeType === 3 && watchEdits && node.parentElement?.tagName === "SPAN" && isEditedLabelText(node.data))
+        scanForEditedLabels(node.parentElement);
+    // Inserting our button or spacer must never trigger another pass over the label's parent.
+    if (node.nodeType !== 1 || node.matches(".incognito-edit-original, .incognito-edit-spacer")) return;
     if (node.matches(messageSelector)) onNewMessageNodeAdded(node);
     for (const messageNode of node.querySelectorAll(messageSelector)) onNewMessageNodeAdded(messageNode);
     if (watchEdits) scanForEditedLabels(node);
@@ -562,6 +564,7 @@ function scanForEditedLabels(root)
         var label = candidates[i];
         if (label.children.length > 0) continue;
         if (!isEditedLabelText(label.textContent)) continue;
+        if (window.getComputedStyle(label).visibility === "hidden") continue;
         if (contactToggleFor(chatJidOfMessageElement(label), "saveEdits", saveEdits)) addOriginalButton(label);
     }
 
@@ -671,7 +674,8 @@ function syncOriginalSpacer(holder)
     // the same position as the button has among the items of the real meta line
     var button = buttons[0];
     var siblings = button.parentNode ? Array.from(button.parentNode.children) : [];
-    var index = Math.min(Math.max(siblings.indexOf(button), 0), copy.children.length);
+    var lastIndex = copy.children.length - (spacer.parentNode === copy ? 1 : 0);
+    var index = Math.min(Math.max(siblings.indexOf(button), 0), lastIndex);
     if (spacer.parentNode !== copy || copy.children[index] !== spacer)
     {
         if (spacer.parentNode) spacer.remove();
