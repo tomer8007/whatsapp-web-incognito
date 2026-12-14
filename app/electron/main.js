@@ -87,6 +87,12 @@ if (process.platform === 'linux') {
   }
 }
 
+const cachePolicy = require('./cache-policy.js');
+
+// Cap Chromium's HTTP disk cache so media/avatar blobs do not grow toward ~1 GB on
+// roomy disks, while keeping the hot 7-day working set (256 MiB) warm.
+app.commandLine.appendSwitch('disk-cache-size', cachePolicy.getDiskCacheSizeSwitchValue());
+
 // stdout/stderr are closed when the app is launched from a dock/dash/desktop file
 // (no terminal) or from an AppImage with its output pipes shut. A bare
 // console.log/warn/error then throws EPIPE synchronously, and Electron turns that
@@ -1926,6 +1932,7 @@ function startTray(opts) {
     setPref: (patch) => { applyPatch(patch); return state.prefs.get(); },
     resetPrefs: resetAllPrefs,
     openSettings,
+    clearCache: () => cachePolicy.clearRuntimeCaches(require('electron').session.fromPartition(PARTITION)),
     quit: () => { state.quitting = true; app.quit(); },
   });
 
@@ -2101,6 +2108,18 @@ function boot() {
     startTray({ cacheFile: path.join(userDataDir, 'watcher-cache.json') });
     startWatchdog(win);
     startDevBridge(win);
+
+    // Defer Code Cache high-watermark check past startup so cold boot does zero extra I/O.
+    const codeCacheTimer = setTimeout(() => {
+      cachePolicy.pruneCodeCacheIfNeeded({
+        userDataDir,
+        partition: PARTITION,
+        ses: appSession,
+        log,
+        debug,
+      }).catch((e) => debug('code cache prune failed:', (e && e.message) || e));
+    }, cachePolicy.CODE_CACHE_CHECK_DELAY_MS);
+    if (typeof codeCacheTimer.unref === 'function') codeCacheTimer.unref();
 
     log(`ready — v${build.meta.version} → ${build.meta.whatsapp || 'https://web.whatsapp.com/'}`);
   }).catch((e) => {

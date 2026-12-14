@@ -253,6 +253,7 @@ function counters(status) {
  * @param {(patch: object) => object} opts.setPref  main → PrefsStore → page
  * @param {() => object} opts.getPrefs
  * @param {() => void} [opts.openSettings]  the full native settings menu, if available
+ * @param {() => Promise<unknown>|void} [opts.clearCache]  clear HTTP + V8 code caches
  * @param {() => void} opts.quit
  * @param {object} [opts.Menu] [opts.Tray] [opts.nativeImage] injectable, for tests
  */
@@ -388,6 +389,18 @@ function createTray(opts) {
     }
 
     items.push({ type: 'separator' });
+    if (typeof opts.clearCache === 'function') {
+      items.push({
+        label: 'Clear Cache',
+        click: () => {
+          try {
+            Promise.resolve(opts.clearCache()).catch((e) => warn(`could not clear cache: ${(e && e.message) || e}`));
+          } catch (e) {
+            warn(`could not clear cache: ${(e && e.message) || e}`);
+          }
+        },
+      });
+    }
     items.push({
       label: 'Reset options to defaults',
       click: () => {

@@ -385,3 +385,31 @@ test('the tray icon candidates are real files on disk', () => {
   const firstPng = block.indexOf('.png');
   assert.ok(firstPng > 0 && firstPng < firstSvg, 'a PNG is tried before any SVG');
 });
+
+test('the tray offers Clear Cache only when clearCache is provided and contains errors', async () => {
+  const withoutCache = makeTrayCtor();
+  createTray(baseOpts({ Menu: { buildFromTemplate: (t) => ({ templates: t }) }, Tray: withoutCache.FakeTray }));
+  assert.ok(!labelsOf(withoutCache.calls.contextMenus[0]).includes('Clear Cache'),
+    'Clear Cache row appeared without a clearCache handler');
+
+  let calls = 0;
+  const withCache = makeTrayCtor();
+  createTray(baseOpts({
+    clearCache: async () => { calls += 1; },
+    Menu: { buildFromTemplate: (t) => ({ templates: t }) },
+    Tray: withCache.FakeTray,
+  }));
+  const row = withCache.calls.contextMenus[0].templates.find((t) => t.label === 'Clear Cache');
+  assert.ok(row, 'Clear Cache row missing');
+  row.click();
+  assert.strictEqual(calls, 1);
+
+  const rejecting = makeTrayCtor();
+  createTray(baseOpts({
+    clearCache: () => Promise.reject(new Error('cache busy')),
+    Menu: { buildFromTemplate: (t) => ({ templates: t }) },
+    Tray: rejecting.FakeTray,
+  }));
+  rejecting.calls.contextMenus[0].templates.find((t) => t.label === 'Clear Cache').click();
+  await new Promise((r) => setImmediate(r));
+});
