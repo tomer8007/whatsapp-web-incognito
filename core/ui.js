@@ -1481,30 +1481,42 @@ function archiveRead(db)
 
 async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
 {
-    if (!document.dispatchEvent(new CustomEvent("checkBlockedRevoke", { detail: msgID, cancelable: true })))
+    const restore = messageNode.textContent.includes("message was deleted");
+    if (!restore && !contactToggleFor(chatJidOfMessageElement(messageNode), "markDeleted", true)) return;
+    const blocked = !document.dispatchEvent(new CustomEvent("checkBlockedRevoke", { detail: msgID, cancelable: true }));
+    if (blocked)
+    {
         markMessageDeleted(messageNode);
+        if (!restore) return;
+    }
     try
     {
         const db = await openMessageArchive("deletedMsgs");
         if (!isCurrentMessageNode(messageNode, dataID)) return;
 
         const store = archiveRead(db).objectStore("msgs");
-        // A retained original needs only the deletion marker. Avoid cloning its archived media.
-        const restore = messageNode.textContent.includes("message was deleted");
-        const method = restore ? "get" : "getKey";
-        function display(result)
+        const originals = store.index("originalID_index");
+        if (!restore)
         {
-            if (!isCurrentMessageNode(messageNode, dataID)) return;
-            if (restore) renderDeletedMessage(messageNode, result);
-            else if (result != null) markMessageDeleted(messageNode);
+            // Original IDs are indexed even in archives keyed by the revoke ID.
+            const key = originals.getKey(msgID);
+            key.onsuccess = () =>
+            {
+                if (key.result != null && isCurrentMessageNode(messageNode, dataID)) markMessageDeleted(messageNode);
+            };
+            return;
         }
-        const request = store[method](msgID);
+
+        const request = store.get(msgID);
         request.onsuccess = () =>
         {
             if (!isCurrentMessageNode(messageNode, dataID)) return;
-            if (request.result != null) return display(request.result);
-            const original = store.index("originalID_index")[method](msgID);
-            original.onsuccess = () => display(original.result);
+            if (request.result != null) return renderDeletedMessage(messageNode, request.result);
+            const original = originals.get(msgID);
+            original.onsuccess = () =>
+            {
+                if (isCurrentMessageNode(messageNode, dataID)) renderDeletedMessage(messageNode, original.result);
+            };
         };
     }
     catch (error)
