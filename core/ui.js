@@ -248,30 +248,51 @@ function initialize()
 }
 
 const archiveURLs = new Map();
+const archivedMediaSelector = "[data-incognito-archive-media]";
 
 function archiveURL(element, blob)
 {
     // Opening an archived document must never execute it in the WhatsApp origin.
     const safe = /^(image\/(png|jpeg|webp|gif|avif)|audio\/[a-z0-9.+-]+|video\/[a-z0-9.+-]+)(;|$)/i.test(blob.type);
     const url = URL.createObjectURL(safe ? blob : blob.slice(0, blob.size, "application/octet-stream"));
+    const previousURL = archiveURLs.get(element);
+    if (previousURL) URL.revokeObjectURL(previousURL);
     archiveURLs.set(element, url);
+    element.setAttribute("data-incognito-archive-media", "");
     return url;
+}
+
+function releaseArchiveURL(element)
+{
+    const url = archiveURLs.get(element);
+    if (!url) return;
+    URL.revokeObjectURL(url);
+    archiveURLs.delete(element);
+    element.removeAttribute("data-incognito-archive-media");
 }
 
 function onMutationsObserved(mutations)
 {
-    if (archiveURLs.size && mutations.some(record => record.removedNodes.length))
+    if (archiveURLs.size)
     {
-        for (const [element, url] of archiveURLs)
+        for (const record of mutations)
         {
-            if (element.isConnected) continue;
-            URL.revokeObjectURL(url);
-            archiveURLs.delete(element);
+            for (const node of record.removedNodes)
+            {
+                if (node.nodeType !== Node.ELEMENT_NODE || node.isConnected) continue;
+                releaseArchiveURL(node);
+                if (node.childElementCount)
+                    for (const media of node.querySelectorAll(archivedMediaSelector)) releaseArchiveURL(media);
+            }
         }
     }
     if (shownMenuTooltip && !shownMenuTooltip.target.isConnected) shownMenuTooltip.hide();
 
-    if (!headerButton?.isConnected) ensureConversationHeaderButton();
+    if (!headerButton?.isConnected)
+    {
+        ensureConversationHeaderButton();
+        if (headerButton?.isConnected) scheduleChatControls();
+    }
     if (!messagePanel?.isConnected)
     {
         const previousPanel = messagePanel;
@@ -907,8 +928,18 @@ document.addEventListener("onOptionsUpdate", function(e)
 });
 
 let controlsTimer;
+let controlsFrame = null;
 let hasBlurRules = false;
 let controlsVersion = 0;
+const chatHeaderObserver = new MutationObserver(() =>
+{
+    if (controlsFrame !== null) return;
+    controlsFrame = requestAnimationFrame(() =>
+    {
+        controlsFrame = null;
+        scheduleChatControls();
+    });
+});
 document.addEventListener("onContactRulesUpdate", updateChatControls);
 document.addEventListener("visibilitychange", scheduleChatControls);
 
@@ -921,11 +952,19 @@ function updateChatControls()
 function scheduleChatControls()
 {
     clearInterval(controlsTimer);
+    if (controlsFrame !== null) cancelAnimationFrame(controlsFrame);
+    controlsFrame = null;
+    chatHeaderObserver.disconnect();
     controlsVersion++;
     if (document.hidden && (hasBlurRules || hidetagEnabledCache)) return;
-    // WhatsApp can switch chats without replacing the conversation panel.
-    if ((hasBlurRules || hidetagEnabledCache) && document.getElementById("main"))
+    const main = document.getElementById("main");
+    if ((hasBlurRules || hidetagEnabledCache) && main)
+    {
+        const header = main.querySelector("header");
+        if (header) chatHeaderObserver.observe(header, { childList: true, characterData: true, subtree: true });
+        // A chat switch can reuse an identical header, so keep a fallback for per-contact privacy.
         controlsTimer = setInterval(refreshChatControls, 1500);
+    }
     refreshChatControls();
 }
 

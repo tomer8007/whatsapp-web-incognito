@@ -62,7 +62,7 @@ wsHook.before = function (originalData, url)
             var decryptedFrame = decryptedFrameInfo.frame;
             var counter = decryptedFrameInfo.counter;
 
-            var realNode = await nodeReaderWriter.decodeStanza(decryptedFrame, gzipInflate);
+            var realNode = await decodeAndCheckStanza(decryptedFrame, false);
             
             var [isAllowed, manipulatedNode] = await NodeHandler.interceptOutgoingNode(realNode);
             if (!isAllowed) didBlockNode = true;
@@ -73,8 +73,6 @@ wsHook.before = function (originalData, url)
                 printNode(manipulatedNode, /* isIncoming */ false, decryptedFrame.byteLength);
                 if (WAPassthroughWithDebug) return originalData;
             }
-
-            await checkNodeEncoderSanity(decryptedFrame, false);
         }
 
         const packedNode = didBlockNode
@@ -138,7 +136,7 @@ wsHook.after = function (messageEvent, url)
             var decryptedFrame = decryptedFrameInfo.frame;
             var counter = decryptedFrameInfo.counter;
 
-            var realNode = await nodeReaderWriter.decodeStanza(decryptedFrame, gzipInflate);
+            var realNode = await decodeAndCheckStanza(decryptedFrame, true);
             
             if (WAdebugMode || WAPassthroughWithDebug)
             {
@@ -146,8 +144,6 @@ wsHook.after = function (messageEvent, url)
                 
                 if (WAPassthroughWithDebug) return messageEvent;
             }
-
-            await checkNodeEncoderSanity(decryptedFrame, true);
 
             var [isAllowed, manipulatedNode] = await NodeHandler.interceptReceivedNode(realNode);
 
@@ -955,22 +951,24 @@ function initializeDeletedMessagesDB()
 }
 
 
-// Run in normal and debug modes to check that decoding and re-encoding preserves the stanza bytes.
-async function checkNodeEncoderSanity(originalFrame, isIncoming=false)
+async function decodeAndCheckStanza(frame, isIncoming)
 {
-    var flags = new Uint8Array(originalFrame)[0];
-    var decryptedFrameOpened = originalFrame.slice(1);
-    if (flags & 2)
+    let stanzaBytes = new Uint8Array(frame, 1);
+    const node = await nodeReaderWriter.decodeStanza(frame, async compressed =>
     {
-        // zlib compressed. decompress
-        decryptedFrameOpened = toArrayBuffer(pako.inflate(new Uint8Array(decryptedFrameOpened)));
-    }
+        const inflated = await gzipInflate(compressed);
+        stanzaBytes = new Uint8Array(inflated);
+        return inflated;
+    });
+    if (!WAPassthroughWithDebug) await checkNodeEncoderSanity(node, stanzaBytes, isIncoming);
+    return node;
+}
 
-    var realNode = await nodeReaderWriter.decodeStanza(originalFrame, gzipInflate);
-
-    // sanity check that our node parsing is deterministic
-    var encodedNodeData = await nodeReaderWriter.encodeStanza(realNode, isIncoming);
-    var looksGood = isEqualArray(new Uint8Array(decryptedFrameOpened), encodedNodeData.slice(1));
+// Check the original stanza before the node is passed to interception.
+async function checkNodeEncoderSanity(node, stanzaBytes, isIncoming)
+{
+    var encodedNodeData = await nodeReaderWriter.encodeStanza(node, isIncoming);
+    var looksGood = isEqualArray(stanzaBytes, encodedNodeData.subarray(1));
     if (!looksGood && !isIncoming)
     {
         waDebugBreak();
