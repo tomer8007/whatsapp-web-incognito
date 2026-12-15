@@ -93,6 +93,8 @@ NodeHandler.isSentNodeAllowed = function (node)
 
                 if (readReceiptExceptions.get(jid)?.expiresAt > Date.now())
                 {
+                    // The user explicitly allowed sending a read receipt to this chat.
+                    if (WAdebugMode) console.log("WAIncognito: Allowing read receipt to " + jid);
                     return true;
                 }
                 else

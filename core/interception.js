@@ -52,13 +52,13 @@ wsHook.before = function (originalData, url)
         if (!(originalData instanceof ArrayBuffer || originalData instanceof Uint8Array)) return originalData;
 
         // encrytped binary payload
-        var decryptedFrames = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ false);
-        if (decryptedFrames == null) return originalData;
+        var decryptedNodes = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ false);
+        if (decryptedNodes == null) return originalData;
         let didBlockNode = false;
 
-        for (var i = 0; i < decryptedFrames.length; i++)
+        for (var i = 0; i < decryptedNodes.length; i++)
         {
-            var decryptedFrameInfo = decryptedFrames[i];
+            var decryptedFrameInfo = decryptedNodes[i];
             var decryptedFrame = decryptedFrameInfo.frame;
             var counter = decryptedFrameInfo.counter;
 
@@ -66,7 +66,7 @@ wsHook.before = function (originalData, url)
             
             var [isAllowed, manipulatedNode] = await NodeHandler.interceptOutgoingNode(realNode);
             if (!isAllowed) didBlockNode = true;
-            decryptedFrames[i] = {node: manipulatedNode, counter: counter};
+            decryptedNodes[i] = {node: manipulatedNode, counter: counter};
 
             if (WAdebugMode || WAPassthroughWithDebug)
             {
@@ -74,11 +74,11 @@ wsHook.before = function (originalData, url)
                 if (WAPassthroughWithDebug) return originalData;
             }
 
-            if (WAdebugMode) await checkNodeEncoderSanity(decryptedFrame, false);
+            await checkNodeEncoderSanity(decryptedFrame, false);
         }
 
         const packedNode = didBlockNode
-            ? await MultiDevice.encryptAndPackNodesForSending(decryptedFrames, false)
+            ? await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, false)
             : originalData;
 
         if (isInitializing)
@@ -128,13 +128,13 @@ wsHook.after = function (messageEvent, url)
 
         if (!(originalData instanceof ArrayBuffer || originalData instanceof Uint8Array)) return messageEvent;
 
-        var decryptedFrames = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ true);
-        if (decryptedFrames == null) return messageEvent;
+        var decryptedNodes = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ true);
+        if (decryptedNodes == null) return messageEvent;
 
         var didBlockNode = false;
-        for (var i = 0; i < decryptedFrames.length; i++)
+        for (var i = 0; i < decryptedNodes.length; i++)
         {
-            var decryptedFrameInfo = decryptedFrames[i];
+            var decryptedFrameInfo = decryptedNodes[i];
             var decryptedFrame = decryptedFrameInfo.frame;
             var counter = decryptedFrameInfo.counter;
 
@@ -147,7 +147,7 @@ wsHook.after = function (messageEvent, url)
                 if (WAPassthroughWithDebug) return messageEvent;
             }
 
-            if (WAdebugMode) await checkNodeEncoderSanity(decryptedFrame, true);
+            await checkNodeEncoderSanity(decryptedFrame, true);
 
             var [isAllowed, manipulatedNode] = await NodeHandler.interceptReceivedNode(realNode);
 
@@ -156,10 +156,10 @@ wsHook.after = function (messageEvent, url)
                 didBlockNode = true;
             }
 
-            decryptedFrames[i] = {node: manipulatedNode, counter: counter};
+            decryptedNodes[i] = {node: manipulatedNode, counter: counter};
         }
 
-        if (didBlockNode) messageEvent.data = await MultiDevice.encryptAndPackNodesForSending(decryptedFrames, true);
+        if (didBlockNode) messageEvent.data = await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, true);
 
         return messageEvent;
     }
@@ -955,6 +955,7 @@ function initializeDeletedMessagesDB()
 }
 
 
+// Run in normal and debug modes to check that decoding and re-encoding preserves the stanza bytes.
 async function checkNodeEncoderSanity(originalFrame, isIncoming=false)
 {
     var flags = new Uint8Array(originalFrame)[0];
