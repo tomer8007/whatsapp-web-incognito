@@ -718,6 +718,10 @@ body #main[data-incognito-noblur~="avatars"] header img
 .wam-row-chevron { color: var(--wam-muted); display: inline-flex; }
 .wam-row-control { flex: none; display: inline-flex; align-items: center; gap: 8px; }
 .wam-row-control .wam-input, .wam-row-control .wam-select { margin: 0; width: auto; }
+.wam-accent-preview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 16px 12px; }
+.wam-accent-swatch { display: grid; gap: 3px; font-size: 12px; }
+.wam-accent-chip { height: 20px; border: 1px solid var(--wam-border); border-radius: 5px; }
+.wam-accent-hex { color: var(--wam-muted); font-variant-numeric: tabular-nums; }
 .wam-input-number { width: 84px !important; }
 .wam-unit { color: var(--wam-muted); font-size: 13px; }
 .wam-note { margin: 0; padding: 12px 16px; font-size: 13px; color: var(--wam-muted); }

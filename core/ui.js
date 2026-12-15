@@ -131,13 +131,11 @@ document.addEventListener("onOptionsUpdate", function(event)
 });
 document.addEventListener("onContactRulesUpdate", updateEditObservation);
 
-function applyAccentColor(color)
+function getAccentShades(color)
 {
-    const root = document.documentElement;
     const rgb = color
         ? color.slice(1).match(/../g).map(channel => parseInt(channel, 16))
         : null;
-    if (!rgb && !root?.hasAttribute("data-incognito-accent")) return;
 
     const mix = (target, weight) => rgb?.map((channel, index) =>
         Math.round(channel * weight + target[index] * (1 - weight))).join(", ");
@@ -148,7 +146,7 @@ function applyAccentColor(color)
         const linear = value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
         return total + linear * [0.2126, 0.7152, 0.0722][index];
     }, 0);
-    const shades = {
+    return {
         "": rgb?.join(", "),
         "-soft": mix(white, 0.18),
         "-strong": mix([0, 0, 0], 0.42),
@@ -156,13 +154,19 @@ function applyAccentColor(color)
         "-strong-dark": mix(white, 0.45),
         "-text": rgb && (luminance > 0.179 ? "0, 0, 0" : "255, 255, 255")
     };
-    for (const [shade, value] of Object.entries(shades))
+}
+
+function applyAccentColor(color)
+{
+    const root = document.documentElement;
+    if (!color && !root?.hasAttribute("data-incognito-accent")) return;
+    for (const [shade, value] of Object.entries(getAccentShades(color)))
     {
         const token = "--incognito-accent" + shade + "-rgb";
         if (value) root.style.setProperty(token, value);
         else root.style.removeProperty(token);
     }
-    root.toggleAttribute("data-incognito-accent", Boolean(rgb));
+    root.toggleAttribute("data-incognito-accent", Boolean(color));
 }
 
 

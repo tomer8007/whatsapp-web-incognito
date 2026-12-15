@@ -417,10 +417,31 @@ export function openSettingsDialog(initial)
         input.setAttribute("aria-label", labelFor(item));
         var reset = make("button", "wam-btn", t("accent.reset"));
         reset.type = "button";
+        const preview = make("div", "wam-accent-preview");
+        const swatches = [["-soft", "accent.light"], ["", "accent.selected"], ["-strong", "accent.dark"]].map(([shade, label]) =>
+        {
+            const item = make("div", "wam-accent-swatch");
+            const chip = make("span", "wam-accent-chip");
+            const value = make("span", "wam-accent-hex");
+            item.append(chip, make("span", "", t(label)), value);
+            preview.appendChild(item);
+            return { shade, chip, value };
+        });
+        function updatePreview()
+        {
+            const shades = getAccentShades(input.value);
+            for (const { shade, chip, value } of swatches)
+            {
+                const hex = "#" + shades[shade].split(", ").map(channel => Number(channel).toString(16).padStart(2, "0")).join("");
+                chip.style.backgroundColor = hex;
+                value.textContent = hex.toUpperCase();
+            }
+        }
         function display(value)
         {
             input.value = value || "#1daa61";
             reset.disabled = !value;
+            updatePreview();
         }
         function save(value)
         {
@@ -429,10 +450,13 @@ export function openSettingsDialog(initial)
             setOptionFromMenu(item.key, value);
         }
         display(parseOptionValue(item.key, optionValue(item.key)));
+        input.addEventListener("input", updatePreview);
         input.addEventListener("change", () => save(input.value));
         reset.addEventListener("click", () => save(""));
         row.append(input, reset);
-        return row;
+        const setting = make("div");
+        setting.append(row, preview);
+        return setting;
     }
 
     function numberControl(key)
