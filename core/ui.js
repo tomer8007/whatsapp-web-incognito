@@ -274,6 +274,7 @@ function onMutationsObserved(mutations)
     if (!headerButton?.isConnected) ensureConversationHeaderButton();
     if (!messagePanel?.isConnected)
     {
+        const previousPanel = messagePanel;
         messageObserver.disconnect();
         messagePanel = document.querySelector('[data-testid="conversation-panel-messages"]')
             || document.getElementsByClassName(UIClassNames.INNER_CHAT_PANEL_CLASS)[0]
@@ -281,9 +282,9 @@ function onMutationsObserved(mutations)
         if (messagePanel)
         {
             observeMessages();
-            refreshChatControls();
             document.dispatchEvent(new CustomEvent("onPaneChatOpened"));
         }
+        if (messagePanel !== previousPanel) scheduleChatControls();
     }
 
     if (menuIcon && !menuIcon.isConnected)
@@ -909,13 +910,22 @@ let controlsTimer;
 let hasBlurRules = false;
 let controlsVersion = 0;
 document.addEventListener("onContactRulesUpdate", updateChatControls);
+document.addEventListener("visibilitychange", scheduleChatControls);
 
 function updateChatControls()
 {
     hasBlurRules = Object.values(contactRules).some(rule => rule.blurMessages || rule.blurMedia || rule.blurAvatars);
+    scheduleChatControls();
+}
+
+function scheduleChatControls()
+{
     clearInterval(controlsTimer);
+    controlsVersion++;
+    if (document.hidden && (hasBlurRules || hidetagEnabledCache)) return;
     // WhatsApp can switch chats without replacing the conversation panel.
-    if (hasBlurRules || hidetagEnabledCache) controlsTimer = setInterval(refreshChatControls, 1500);
+    if ((hasBlurRules || hidetagEnabledCache) && document.getElementById("main"))
+        controlsTimer = setInterval(refreshChatControls, 1500);
     refreshChatControls();
 }
 

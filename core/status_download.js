@@ -103,16 +103,29 @@ let saveDeletedStatus = false;
 let saveDeletedMsgs = false;
 let checkedStatusId;
 
-const statusMediaObserver = new MutationObserver(updateStatusDownload);
+let statusUpdateFrame = null;
+const statusMediaObserver = new MutationObserver(scheduleStatusUpdate);
 const statusViewerObserver = new MutationObserver(findStatusViewer);
+
+function scheduleStatusUpdate()
+{
+    if (statusUpdateFrame !== null) return;
+    statusUpdateFrame = requestAnimationFrame(() =>
+    {
+        statusUpdateFrame = null;
+        updateStatusDownload();
+    });
+}
 
 function stopWatchingStatusMedia()
 {
+    if (statusUpdateFrame !== null) cancelAnimationFrame(statusUpdateFrame);
+    statusUpdateFrame = null;
     statusMediaObserver.disconnect();
     for (const viewer of statusViewers)
     {
-        viewer.removeEventListener("load", updateStatusDownload, true);
-        viewer.removeEventListener("loadedmetadata", updateStatusDownload, true);
+        viewer.removeEventListener("load", scheduleStatusUpdate, true);
+        viewer.removeEventListener("loadedmetadata", scheduleStatusUpdate, true);
     }
 }
 
@@ -140,8 +153,8 @@ function findStatusViewer(mutations)
     for (const viewer of statusViewers)
     {
         statusMediaObserver.observe(viewer, { childList: true, characterData: true, subtree: true, attributeFilter: ["src", "data-testid", "data-animate-status-viewer"] });
-        viewer.addEventListener("load", updateStatusDownload, true);
-        viewer.addEventListener("loadedmetadata", updateStatusDownload, true);
+        viewer.addEventListener("load", scheduleStatusUpdate, true);
+        viewer.addEventListener("loadedmetadata", scheduleStatusUpdate, true);
     }
     updateStatusDownload();
 }
