@@ -114,10 +114,40 @@ document.addEventListener("onViewOnceMediaSaved", event =>
     }
 });
 
+const menuOptions = {};
+let menuOptionsLoaded = false;
+
+chrome.storage.onChanged.addListener((changes, area) =>
+{
+    if (area !== "local") return;
+    for (const [key, change] of Object.entries(changes))
+    {
+        const entry = getOptionSchemaEntry(key);
+        if (entry) menuOptions[key] = change.newValue ?? entry.default;
+    }
+});
+
+function readMenuOptions(callback)
+{
+    if (menuOptionsLoaded)
+    {
+        if (!ensureExtensionContext()) return false;
+        callback({ ...menuOptions });
+        return true;
+    }
+    return safeSendMessage({ name: "getOptions" }, loaded =>
+    {
+        if (loaded) menuOptionsLoaded = true;
+        Object.assign(menuOptions, { ...loaded, ...menuOptions });
+        callback({ ...menuOptions });
+    });
+}
+
 document.addEventListener("onOptionsUpdate", function(event)
 {
     const options = JSON.parse(event.detail);
     if (!options || typeof options !== "object") return;
+    Object.assign(menuOptions, options);
     if (typeof options.hideMetaAI === "boolean")
         document.documentElement.toggleAttribute("data-incognito-hide-meta-ai", options.hideMetaAI);
     if ("accentColor" in options) applyAccentColor(parseOptionValue("accentColor", options.accentColor));
@@ -236,6 +266,11 @@ function initialize()
         if (!ready) checkInterception();
         else announceScheduledReceipts(receiptScheduler.list());
         const [options, rules] = await startupPreferences;
+        if (options)
+        {
+            Object.assign(menuOptions, { ...options, ...menuOptions });
+            menuOptionsLoaded = true;
+        }
         if (!options || !rules) return;
         contactRulesCache = rules;
         // The page can finish before the isolated UI listeners are installed.
@@ -1238,11 +1273,13 @@ function openQuickSettings(anchor)
     if (quickSettingsClose) { quickSettingsClose(); return; }
     if (quickSettingsPending) return;
     quickSettingsPending = true;
-    setTimeout(function() { quickSettingsPending = false; }, 3000); // never stuck when no answer comes
+    const pendingTimer = setTimeout(function() { quickSettingsPending = false; }, 3000);
 
-    if (!safeSendMessage({ name: "getOptions" }, function(options)
+    if (!readMenuOptions(function(options)
     {
+        clearTimeout(pendingTimer);
         quickSettingsPending = false;
+        if (!anchor.isConnected || quickSettingsClose) return;
         options = options || {};
         var pop = document.createElement("div");
         pop.className = "wam-popover wam-quick";
@@ -1322,7 +1359,11 @@ function openQuickSettings(anchor)
         WAMotion.enter(pop, "quick");
         pop.addEventListener("keydown", function(e) { e.stopPropagation(); }); // typing inside never reaches WhatsApp's shortcuts
         more.focus({ preventScroll: true });
-    })) quickSettingsPending = false;
+    }))
+    {
+        clearTimeout(pendingTimer);
+        quickSettingsPending = false;
+    }
 }
 
 async function generateSVGElement(svgImagePath, clazz="", title="", size=24, role="")

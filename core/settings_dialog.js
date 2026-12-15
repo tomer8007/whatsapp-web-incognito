@@ -953,7 +953,7 @@ export function openSettingsDialog(initial)
     }
 
     buildNav();
-    safeSendMessage({ name: "getOptions" }, function(loaded)
+    readMenuOptions(function(loaded)
     {
         options = loaded || {};
         if (handle.closed) return;
