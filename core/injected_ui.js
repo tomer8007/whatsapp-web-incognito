@@ -350,6 +350,19 @@ document.addEventListener("checkBlockedRevoke", function(event)
     if (typeof blockedRevokedIds !== "undefined" && blockedRevokedIds.has(event.detail)) event.preventDefault();
 });
 
+let revokeMessageCollection;
+document.addEventListener("checkRevokedMessage", function(event)
+{
+    if (typeof event.detail !== "string") return;
+    try
+    {
+        revokeMessageCollection ??= require("WAWebCollections")?.Msg;
+        // shortcut: check the in-memory collection, add a keyed fallback if rendered revokes can miss the cache.
+        if (revokeMessageCollection?.get(event.detail)?.type === "revoked") event.preventDefault();
+    }
+    catch {}
+});
+
 const blockedStatusDeletions = new Set();
 
 function recordBlockedStatusDeletion(id)

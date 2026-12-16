@@ -10,6 +10,7 @@ var interceptionFailed = false;
 var isUIClassesWorking = true;
 const renderedMessages = new WeakMap();
 const messageSelector = '[data-testid^="conv-msg"]';
+const viewOnceButtonSelector = 'button[type="button"][data-tab]';
 let messagePanel, mainUI;
 let watchEdits = false;
 let saveEdits = false;
@@ -109,7 +110,7 @@ document.addEventListener("onViewOnceMediaSaved", event =>
     for (const node of messagePanel?.querySelectorAll(messageSelector) ?? [])
     {
         const dataID = node.closest("[data-id]")?.getAttribute("data-id");
-        if (messageIdFromDataId(dataID) === event.detail && viewOnceLink(node))
+        if (messageIdFromDataId(dataID) === event.detail && viewOnceControl(node))
             restoreViewOnceMessageIfNeeded(node, event.detail, dataID);
     }
 });
@@ -238,11 +239,11 @@ function scanMessageNodes(node)
     if (node.matches(messageSelector)) onNewMessageNodeAdded(node);
     if (node.childElementCount)
         for (const messageNode of node.querySelectorAll(messageSelector)) onNewMessageNodeAdded(messageNode);
-    if (node.matches("a") && node.textContent.includes("Learn more") && !node.classList.contains("incognito-view-once-learn-more"))
+    if (node.matches("a[href], " + viewOnceButtonSelector))
     {
         const bubble = node.closest(messageSelector);
         const id = bubble && renderedMessages.get(bubble);
-        if (id) restoreViewOnceMessageIfNeeded(bubble, messageIdFromDataId(id), id);
+        if (id && viewOnceControl(bubble) === node) restoreViewOnceMessageIfNeeded(bubble, messageIdFromDataId(id), id);
     }
     if (watchEdits && node.matches('[data-testid="msg-meta"]'))
     {
@@ -1411,7 +1412,7 @@ function onNewMessageNodeAdded(messageNode)
 
     renderedMessages.set(messageNode, dataID);
     if (watchEdits) checkSavedEdit(messageNode);
-    if (viewOnceLink(messageNode)) restoreViewOnceMessageIfNeeded(messageNode, msgID, dataID);
+    if (viewOnceControl(messageNode)) restoreViewOnceMessageIfNeeded(messageNode, msgID, dataID);
     restoreDeletedMessageIfNeeded(messageNode, msgID, dataID);
     markMessageNodeDeviceIfPossible(messageNode, msgID, dataID);
 }
@@ -1426,10 +1427,22 @@ function isCurrentMessageNode(messageNode, dataID)
     return messageNode.isConnected && messageNode.closest("[data-id]")?.getAttribute("data-id") === dataID;
 }
 
-function viewOnceLink(node)
+function isViewOnceHelpLink(link)
 {
+    // shortcut: match the view-once Help Center URLs, use a message marker if WhatsApp changes the link.
+    return /^https:\/\/faq\.whatsapp\.com\/(?:1077018839582332|578442220724722|general\/chats\/about-view-once)\/?(?:[?#]|$)/.test(link.href);
+}
+
+function viewOnceControl(node)
+{
+    // shortcut: the button follows a direct text node in the notice, use a message marker if the layout changes.
+    for (const content of node.getElementsByClassName(UIClassNames.CHAT_MESSAGE_INNER_TEXT_DIV))
+    {
+        const button = content.querySelector(":scope > " + viewOnceButtonSelector);
+        if (button?.previousSibling === content.firstChild && content.firstChild?.nodeType === Node.TEXT_NODE) return button;
+    }
     for (const link of node.getElementsByTagName("a"))
-        if (!link.classList.contains("incognito-view-once-learn-more") && link.textContent.includes("Learn more")) return link;
+        if (isViewOnceHelpLink(link)) return link;
 }
 
 async function restoreViewOnceMessageIfNeeded(messageNode, msgID, dataID)
@@ -1455,8 +1468,7 @@ async function restoreViewOnceMessageIfNeeded(messageNode, msgID, dataID)
 function renderViewOnceMessage(messageNode, value)
 {
     if (messageNode.querySelector(".incognito-view-once-learn-more")) return;
-    const link = viewOnceLink(messageNode);
-    const viewOnceExplanation = link?.parentElement;
+    const viewOnceExplanation = viewOnceControl(messageNode)?.parentElement;
     const mime = value.blob instanceof Blob ? value.blob.type : value.dataURI?.slice(5);
     const type = /^(image|video|audio)\//.exec(mime)?.[1];
     if (!viewOnceExplanation || !type) return;
@@ -1522,13 +1534,16 @@ function archiveRead(db)
 
 async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
 {
-    const restore = messageNode.textContent.includes("message was deleted");
-    if (!restore && !contactToggleFor(chatJidOfMessageElement(messageNode), "markDeleted", true)) return;
-    const blocked = !document.dispatchEvent(new CustomEvent("checkBlockedRevoke", { detail: msgID, cancelable: true }));
-    if (blocked)
+    await pageStartup;
+    if (!isCurrentMessageNode(messageNode, dataID)) return;
+
+    const shouldRestore = isRevokedMessage(dataID);
+    if (!shouldRestore && !contactToggleFor(chatJidOfMessageElement(messageNode), "markDeleted", true)) return;
+    const wasRevokeBlocked = !document.dispatchEvent(new CustomEvent("checkBlockedRevoke", { detail: msgID, cancelable: true }));
+    if (wasRevokeBlocked)
     {
         markMessageDeleted(messageNode);
-        if (!restore) return;
+        if (!shouldRestore) return;
     }
     try
     {
@@ -1537,7 +1552,7 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
 
         const store = archiveRead(db).objectStore("msgs");
         const originals = store.index("originalID_index");
-        if (!restore)
+        if (!shouldRestore)
         {
             // Original IDs are indexed even in archives keyed by the revoke ID.
             const key = originals.getKey(msgID);
@@ -1552,11 +1567,11 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
         request.onsuccess = () =>
         {
             if (!isCurrentMessageNode(messageNode, dataID)) return;
-            if (request.result != null) return renderDeletedMessage(messageNode, request.result);
+            if (request.result != null) return renderDeletedMessage(messageNode, request.result, dataID);
             const original = originals.get(msgID);
             original.onsuccess = () =>
             {
-                if (isCurrentMessageNode(messageNode, dataID)) renderDeletedMessage(messageNode, original.result);
+                if (isCurrentMessageNode(messageNode, dataID)) renderDeletedMessage(messageNode, original.result, dataID);
             };
         };
     }
@@ -1566,12 +1581,17 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
     }
 }
 
-function renderDeletedMessage(messageNode, messageData)
+function isRevokedMessage(dataID)
+{
+    return !document.dispatchEvent(new CustomEvent("checkRevokedMessage", { detail: dataID, cancelable: true }));
+}
+
+function renderDeletedMessage(messageNode, messageData, dataID)
 {
     if (messageData) markMessageDeleted(messageNode);
-    if (!messageNode.textContent.includes("message was deleted")) return;
+    if (!isRevokedMessage(dataID)) return;
 
-    var messageSubElement = messageNode.getElementsByClassName(UIClassNames.CHAT_MESSAGE_INNER_TEXT_DIV)[0];
+    const messageSubElement = messageNode.getElementsByClassName(UIClassNames.CHAT_MESSAGE_INNER_TEXT_DIV)[0];
     if (!messageSubElement) return;
     if (!messageData)
     {
@@ -1708,7 +1728,7 @@ const deviceIconTemplates = new Map();
 
 async function markMessageNodeDeviceIfPossible(messageNode, msgID, dataID)
 {
-    if (dataID.startsWith("true_") || messageNode.querySelector('[aria-label="You:"]')) return;
+    if (dataID.startsWith("true_") || messageNode.closest(".message-out")) return;
 
     let deviceType;
     function receiveDeviceType(event)
@@ -1751,7 +1771,8 @@ async function markMessageNodeDeviceIfPossible(messageNode, msgID, dataID)
 
         const topMessageNode = target.parentElement?.parentElement?.parentElement;
         const avatar = topMessageNode?.previousElementSibling || topMessageNode;
-        if (avatar?.querySelector('.chat-profile-picture, [data-testid="chat-profile-picture"], [aria-label="Open chat details"], [title="Open chat details"]'))
+        const profilePicture = '.chat-profile-picture, [data-testid="chat-profile-picture"], [data-testid="group-chat-profile-picture"]';
+        if (avatar?.matches(profilePicture) || avatar?.querySelector(profilePicture))
             imageElement.className += " below-profile-picture";
 
         target.insertBefore(imageElement, target.firstChild);
