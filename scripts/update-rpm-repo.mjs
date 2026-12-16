@@ -4,7 +4,7 @@
 
 import {
   writeFileSync, mkdirSync, copyFileSync,
-  existsSync, readdirSync, statSync, createReadStream
+  existsSync, readdirSync, rmSync, statSync, createReadStream
 } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -50,6 +50,13 @@ const packagesDir = join(outDir, 'Packages');
 const repodataDir = join(outDir, 'repodata');
 
 mkdirSync(packagesDir, { recursive: true });
+mkdirSync(repodataDir, { recursive: true });
+
+// Latest-only: drop packages and repodata staged by previous runs.
+for (const f of readdirSync(packagesDir)) {
+  if (f.endsWith('.rpm')) rmSync(join(packagesDir, f), { force: true });
+}
+rmSync(repodataDir, { recursive: true, force: true });
 mkdirSync(repodataDir, { recursive: true });
 
 // 1. Copy any .rpm artifacts to Packages/

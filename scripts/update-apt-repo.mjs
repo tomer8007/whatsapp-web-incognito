@@ -4,7 +4,7 @@
 
 import {
   readFileSync, writeFileSync, mkdirSync, copyFileSync,
-  existsSync, readdirSync, statSync
+  existsSync, readdirSync, rmSync, statSync
 } from 'node:fs';
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,11 @@ const arm64Dir = join(distDir, 'main', 'binary-arm64');
 mkdirSync(poolDir, { recursive: true });
 mkdirSync(amd64Dir, { recursive: true });
 mkdirSync(arm64Dir, { recursive: true });
+
+// Latest-only: drop pool packages staged by previous runs before copying new ones.
+for (const f of readdirSync(poolDir)) {
+  if (f.endsWith('.deb')) rmSync(join(poolDir, f), { force: true });
+}
 
 // 1. Copy any .deb artifacts to the pool
 if (existsSync(artifactsDir)) {

@@ -89,6 +89,13 @@ for (const pkg of pkgs) {
 
   const archDir = join(outDir, arch);
   mkdirSync(archDir, { recursive: true });
+
+  // Latest-only: drop packages and databases staged by previous runs.
+  for (const f of readdirSync(archDir)) {
+    if (PACMAN_PKG_SUFFIXES.some((s) => f.endsWith(s)) || f.startsWith(repoName + '.')) {
+      unlinkSync(join(archDir, f));
+    }
+  }
   const destPath = join(archDir, destFilename);
   copyFileSync(pkg, destPath);
   console.log(`  staged ${arch}/${destFilename}`);

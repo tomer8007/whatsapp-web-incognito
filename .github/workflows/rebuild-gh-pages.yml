@@ -1,0 +1,49 @@
+# One-off rebuild of the gh-pages Linux repositories as a latest-only,
+# single-commit orphan. Downloads the given version's packages from the
+# currently-live Pages site (the arch package is not a Release asset for
+# versions before this workflow existed), regenerates signed metadata,
+# and replaces gh-pages wholesale via scripts/publish-gh-pages.sh.
+name: Rebuild gh-pages repos
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, e.g. 2.8.2'
+        required: true
+        default: '2.8.2'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rebuild-gh-pages
+  cancel-in-progress: false
+
+jobs:
+  rebuild:
+    name: rebuild
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download current release packages from Pages
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          BASE="https://moodynooby.github.io/whatsapp-web-incognito"
+          mkdir -p artifacts
+          curl -fsSL --retry 3 -o "artifacts/waincognito_${VERSION}_amd64.deb"       "$BASE/apt/pool/main/waincognito_${VERSION}_amd64.deb"
+          curl -fsSL --retry 3 -o "artifacts/waincognito-${VERSION}.x86_64.rpm"      "$BASE/rpm/Packages/waincognito-${VERSION}.x86_64.rpm"
+          curl -fsSL --retry 3 -o "artifacts/waincognito-${VERSION}-x86_64.pkg.tar.zst" "$BASE/arch/x86_64/waincognito-${VERSION}-x86_64.pkg.tar.zst"
+          find artifacts -type f -printf '%10s  %p\n'
+
+      - name: Publish latest-only orphan gh-pages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          RPM_GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY || secrets.APT_GPG_PRIVATE_KEY }}
+          ARCH_GPG_PRIVATE_KEY: ${{ secrets.ARCH_GPG_PRIVATE_KEY || secrets.APT_GPG_PRIVATE_KEY }}
+        run: bash scripts/publish-gh-pages.sh artifacts "v${{ inputs.version }}"
