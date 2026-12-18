@@ -48,14 +48,16 @@ function extractText(message)
     return null;
 }
 
-// The original text of a message as WhatsApp's own model still holds it (chat.msgs), or null. Used when the 20-minute cache
-// does not know the message (received before the tab was opened). Never throws.
-function readOriginalFromChatModel(chat, targetId)
+function editMessageModel(chat, targetId)
+{
+    try { return chat?.msgs?.getModelsArray().find(m => m?.id?.id === targetId); }
+    catch { return null; }
+}
+
+function editModelContents(model)
 {
     try
     {
-        if (!chat || !chat.msgs || !chat.msgs.getModelsArray || !targetId) return null;
-        var model = chat.msgs.getModelsArray().find(function(m) { return m && m.id && m.id.id == targetId; });
         if (!model) return null;
         if (typeof model.body == "string" && model.body !== "" && !model.isMedia) return { text: model.body, ts: model.t ? model.t * 1000 : null };
         if (typeof model.caption == "string" && model.caption !== "") return { text: model.caption, ts: model.t ? model.t * 1000 : null };
@@ -72,17 +74,47 @@ function resolveEditOriginal(recalled, fromModel)
     return null;
 }
 
-// Polls `readBody()` until it returns a text different from `before`, for up to `maxMs`. -> the new text, or null.
-// `sleep(ms)` is injectable so the delay can be replaced.
-async function waitForBodyChange(readBody, before, poll)
+// Secret edits can arrive before WhatsApp has updated its message model.
+async function waitForBodyChange(chat, targetId, model, before)
 {
-    var intervalMs = poll.intervalMs, maxMs = poll.maxMs;
-    for (var waited = 0; waited <= maxMs; waited += intervalMs)
+    function changed(current)
     {
-        var current = null;
-        try { current = readBody(); } catch (e) { current = null; }
-        if (typeof current == "string" && current !== "" && current !== before) return current;
-        await poll.sleep(intervalMs);
+        const text = editModelContents(current)?.text;
+        return text && text !== before ? text : null;
+    }
+
+    if (typeof model?.on === "function" && typeof model.off === "function")
+    {
+        const event = model.isMedia ? "change:caption" : "change:body";
+        let listener, timer;
+        try
+        {
+            return await new Promise(resolve =>
+            {
+                listener = () =>
+                {
+                    const text = changed(model);
+                    if (text) resolve(text);
+                };
+                timer = setTimeout(() => resolve(changed(editMessageModel(chat, targetId))), 6000);
+                model.on(event, listener);
+                listener();
+            });
+        }
+        catch { /* older models may reject the subscription */ }
+        finally
+        {
+            clearTimeout(timer);
+            try { model.off(event, listener); } catch { /* model was disposed */ }
+        }
+    }
+
+    // shortcut: older models may lack change events, keep a bounded fallback until all builds support them.
+    for (const delay of [250, 500, 750, 1500, 3000])
+    {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        const text = changed(editMessageModel(chat, targetId));
+        if (text) return text;
     }
     return null;
 }

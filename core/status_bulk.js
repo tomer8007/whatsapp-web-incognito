@@ -1,9 +1,3 @@
-//
-// Bulk status download (page world). The isolated world (status_download.js) asks with `getStatusMediaForContact`;
-// the media of that contact's statuses is downloaded and decrypted here, then sent back one by one with
-// `onStatusMediaItem` {index, total, name, mimetype, b64} and finally `onStatusMediaDone` {total, failed, error?}.
-//
-
 var STATUS_EXTENSIONS = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
                           "video/mp4": "mp4", "video/3gpp": "3gp", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a" };
 
@@ -45,9 +39,19 @@ async function runStatusBulk(job)
         var message = job.messages[i];
         try
         {
-            var data = await job.download(message);
-            job.emitItem({ index: i + 1, total: total, name: statusFileName(job.contactName, message.t, i + 1, message.mimetype),
-                           mimetype: message.mimetype, b64: job.toBase64(data) });
+            const data = await job.download(message);
+            const url = URL.createObjectURL(new Blob([data], { type: "application/octet-stream" }));
+            try
+            {
+                const item = { index: i + 1, total, url, name: statusFileName(job.contactName, message.t, i + 1, message.mimetype) };
+                const accepted = !document.dispatchEvent(new CustomEvent("onStatusMediaItem", {
+                    detail: JSON.stringify(item), cancelable: true
+                }));
+                if (!accepted) throw new Error("Status download was not accepted");
+                // Keep one URL alive until the browser has had time to start the download.
+                await new Promise(resolve => setTimeout(resolve, 300));
+            }
+            finally { URL.revokeObjectURL(url); }
         }
         catch (e)
         {
@@ -100,8 +104,6 @@ async function getStatusMediaForContact(jid)
                 return WhatsAppAPI.downloadManager.downloadAndMaybeDecrypt({ directPath: message.directPath, encFilehash: message.encFilehash,
                     filehash: message.filehash, mediaKey: message.mediaKey, type: message.type, signal: (new AbortController).signal });
             },
-            toBase64: arrayBufferToBase64,
-            emitItem: function(item) { dispatchStatusBulkEvent("onStatusMediaItem", item); },
             emitDone: function(result) { dispatchStatusBulkEvent("onStatusMediaDone", result); },
         });
     }

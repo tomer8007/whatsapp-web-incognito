@@ -3,17 +3,19 @@
 // Shared by background.js (importScripts), the isolated world (menu), the page world (defaults) and any plain script that loads it.
 //
 
-// { key, type: "bool"|"number"|"enum", default, choices? }
+// { key, type: "bool"|"number"|"enum"|"color", default, choices? }
 // Texts are not stored here: the settings popup takes labels and descriptions from the translations (core/i18n_strings.js).
 var OPTIONS_SCHEMA = [
     { key: "onlineUpdatesHook", type: "bool", default: false },
     { key: "typingUpdatesHook", type: "bool", default: false },
     { key: "readConfirmationsHook", type: "bool", default: true },
     { key: "showReadWarning", type: "bool", default: true },
-    { key: "safetyDelay", type: "number", default: 0 },
     { key: "saveDeletedMsgs", type: "bool", default: false },
     { key: "showDeviceTypes", type: "bool", default: true },
     { key: "autoReceiptOnReplay", type: "bool", default: true },
+    { key: "hideMetaAI", type: "bool", default: false },
+    { key: "removeForwardedTag", type: "bool", default: false },
+    { key: "accentColor", type: "color", default: "" },
     { key: "allowStatusDownload", type: "bool", default: true },
 
     { key: "toastOnDelete", type: "bool", default: false },
@@ -63,6 +65,8 @@ function parseOptionValue(key, raw)
     if (entry == null) return raw;
 
     if (entry.type == "bool") return raw === true || raw === "true";
+
+    if (entry.type == "color") return typeof raw === "string" && /^#[0-9a-f]{6}$/i.test(raw) ? raw : entry.default;
 
     var number = Number(raw);
     if (entry.type == "number")

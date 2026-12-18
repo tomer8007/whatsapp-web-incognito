@@ -12,16 +12,15 @@ var saveDeletedMsgsHookEnabled = false;
 var optionsReceivedAt = null;
 var showDeviceTypesEnabled = true;
 var autoReceiptOnReplay = true;
-var safetyDelay = 0;
 
 var STATUS_BROADCAST_JID = "status@broadcast";
 
-var isInitializing = true;
-var exceptionsList = [];
-var blinkingChats = {};
-var chats = {};
-var blockedChats = {};
-var deviceTypesPerMessage = {};
+let hasDecodedStanza = false;
+let isInterceptionWorking = false;
+let interceptionWarningTimer;
+var readReceiptExceptions = new Map();
+var blockedChats = new Map();
+var deviceTypesPerMessage = new Map();
 
 // the first frames after startup can arrive before WhatsApp's modules are loaded: log that once, as a note, not an error per frame
 var notReadyLogged = false;
@@ -34,13 +33,23 @@ function logNotReadyOnce()
 
 // debugging flags
 var WAdebugMode = false;
-var WALogs = true;
+var WALogs = false;
 var xmlDebugging = true;
 var WAPassthrough = false;
 var WAPassthroughWithDebug = false;
 
+function warnIfInterceptionDoesNotRecover()
+{
+    if (hasDecodedStanza || interceptionWarningTimer !== undefined || WAPassthroughWithDebug) return;
+    // Give reconnects and subsequent packets a chance to recover from the first failed decode.
+    interceptionWarningTimer = setTimeout(() =>
+    {
+        if (!hasDecodedStanza && !WAPassthrough && !WAPassthroughWithDebug)
+            document.dispatchEvent(new CustomEvent("waIncognitoInterceptionFailed"));
+    }, 5000);
+}
+
 initialize();
-registerCoreDiagnostics();
 
 //
 // a WebSocket frame is about to be sent out.
@@ -56,44 +65,38 @@ wsHook.before = function (originalData, url)
         if (!(originalData instanceof ArrayBuffer || originalData instanceof Uint8Array)) return originalData;
 
         // encrytped binary payload
-        var decryptedFrames = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ false);
-        if (decryptedFrames == null) return originalData;
+        var decryptedNodes = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ false);
+        if (decryptedNodes == null) return originalData;
+        let didBlockNode = false;
 
-        for (var i = 0; i < decryptedFrames.length; i++)
+        for (var i = 0; i < decryptedNodes.length; i++)
         {
-            var decryptedFrameInfo = decryptedFrames[i];
+            var decryptedFrameInfo = decryptedNodes[i];
             var decryptedFrame = decryptedFrameInfo.frame;
-            var decryptedFrameOriginal = decryptedFrameInfo.frameUncompressed;
             var counter = decryptedFrameInfo.counter;
 
-            var realNode = await nodeReaderWriter.decodeStanza(decryptedFrameOriginal, gzipInflate);
+            var realNode = await decodeAndCheckStanza(decryptedFrame, false);
             
             var [isAllowed, manipulatedNode] = await NodeHandler.interceptOutgoingNode(realNode);
-            decryptedFrames[i] = {node: manipulatedNode, counter: counter};
+            if (!isAllowed) didBlockNode = true;
+            decryptedNodes[i] = {node: manipulatedNode, counter: counter};
 
             if (WAdebugMode || WAPassthroughWithDebug)
             {
                 printNode(manipulatedNode, /* isIncoming */ false, decryptedFrame.byteLength);
                 if (WAPassthroughWithDebug) return originalData;
             }
-
-            // sanity check that our node parsing is complete (decodes + re-encodes the frame; runs in every mode)
-            await checkNodeEncoderSanity(decryptedFrameOriginal, /* isIncoming */ false);
         }
 
-        var packedNode = await MultiDevice.encryptAndPackNodesForSending(decryptedFrames, /* isIncoming */ false);
+        const packedNode = didBlockNode
+            ? await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, false)
+            : originalData;
 
-        var looksEqual = isEqualArray(new Uint8Array(originalData), new Uint8Array(packedNode));
-        if (!looksEqual && isAllowed)
+        if (!isInterceptionWorking && decryptedNodes.length)
         {
-            waDebugBreak();
-        }
-
-        if (isInitializing)
-        {
-            isInitializing = false;
+            isInterceptionWorking = true;
             console.log("WhatsIncognito: Interception is working.");
-            document.dispatchEvent(new CustomEvent('onInterceptionWorking', { detail: JSON.stringify({isInterceptionWorking: true}) }));
+            document.dispatchEvent(new CustomEvent("onInterceptionWorking", { detail: JSON.stringify({ isInterceptionWorking: true }) }));
         }
 
         return packedNode;
@@ -102,7 +105,8 @@ wsHook.before = function (originalData, url)
     {
         if (typeof(exception) == "string" && exception.includes("counter"))
         {
-            console.log(exception);
+            warnIfInterceptionDoesNotRecover();
+            if (WAdebugMode) console.log(exception);
             return originalData;
         }
         if (isWhatsAppAPINotReady(exception))
@@ -113,8 +117,7 @@ wsHook.before = function (originalData, url)
         
         console.error("WhatsIncognito: Passing-through outgoing packet due to exception:");
         console.error(exception);
-        console.error("outgoing noise packet was:");
-        console.error(originalData);
+        if (WAdebugMode) console.error(originalData);
         return originalData;
     }
 
@@ -138,18 +141,17 @@ wsHook.after = function (messageEvent, url)
 
         if (!(originalData instanceof ArrayBuffer || originalData instanceof Uint8Array)) return messageEvent;
 
-        var decryptedFrames = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ true);
-        if (decryptedFrames == null) return messageEvent;
+        var decryptedNodes = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ true);
+        if (decryptedNodes == null) return messageEvent;
 
         var didBlockNode = false;
-        for (var i = 0; i < decryptedFrames.length; i++)
+        for (var i = 0; i < decryptedNodes.length; i++)
         {
-            var decryptedFrameInfo = decryptedFrames[i];
+            var decryptedFrameInfo = decryptedNodes[i];
             var decryptedFrame = decryptedFrameInfo.frame;
-            var decryptedFrameOriginal = decryptedFrameInfo.frameUncompressed;
             var counter = decryptedFrameInfo.counter;
 
-            var realNode = await nodeReaderWriter.decodeStanza(decryptedFrameOriginal, gzipInflate);
+            var realNode = await decodeAndCheckStanza(decryptedFrame, true);
             
             if (WAdebugMode || WAPassthroughWithDebug)
             {
@@ -158,9 +160,6 @@ wsHook.after = function (messageEvent, url)
                 if (WAPassthroughWithDebug) return messageEvent;
             }
 
-            // sanity check that our node parsing is deterministic (decodes + re-encodes the frame; runs in every mode)
-            await checkNodeEncoderSanity(decryptedFrameOriginal, /* isIncoming */ true);
-
             var [isAllowed, manipulatedNode] = await NodeHandler.interceptReceivedNode(realNode);
 
             if (!isAllowed)
@@ -168,13 +167,10 @@ wsHook.after = function (messageEvent, url)
                 didBlockNode = true;
             }
 
-            decryptedFrames[i] = {node: manipulatedNode, counter: counter, decryptedFrame: decryptedFrame};
+            decryptedNodes[i] = {node: manipulatedNode, counter: counter};
         }
 
-        var packet = await MultiDevice.encryptAndPackNodesForSending(decryptedFrames, true);
-        if (didBlockNode) messageEvent.data = packet;
-
-        // TODO: compare the original `data` with `packet`
+        if (didBlockNode) messageEvent.data = await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, true);
 
         return messageEvent;
     }
@@ -183,7 +179,8 @@ wsHook.after = function (messageEvent, url)
         if (exception.message && exception.message.includes("stream end")) return messageEvent;
         if (typeof(exception) == "string" && exception.includes("counter"))
         {
-            console.log(exception);
+            warnIfInterceptionDoesNotRecover();
+            if (WAdebugMode) console.log(exception);
             return messageEvent;
         }
         if (isWhatsAppAPINotReady(exception))
@@ -194,8 +191,7 @@ wsHook.after = function (messageEvent, url)
 
         console.error("Passing-through incoming packet due to error:");
         console.error(exception);
-        console.error("incoming noise packet was:");
-        console.error(originalData);
+        if (WAdebugMode) console.error(originalData);
         //debugger;
         return messageEvent;
     };
@@ -212,10 +208,9 @@ wsHook.after = function (messageEvent, url)
 
 // Ids (only ids) of the messages whose revoke we blocked this page load. The row of such a message may be rendered long after the
 // block (offline backlog: the original and its revoke arrive in one packet), so the "Deleted" mark must not depend on the row
-// existing at block time: see markBlockedRevokeRows (re-tried) and the getDeletedMessageByID answer (injected_ui.js).
+// existing at block time: see markBlockedRevokeRows and the checkBlockedRevoke answer (injected_ui.js).
 var blockedRevokedIds = new Set();
 var BLOCKED_REVOKED_IDS_CAP = 2000;
-var BLOCKED_REVOKE_REMARK_DELAYS_MS = [1000, 3000, 6000, 10000];
 
 function rememberBlockedRevoke(deletedMessageId)
 {
@@ -230,7 +225,7 @@ function markBlockedRevokeRows(deletedMessageId, remoteJid)
     try
     {
         if (!NodeHandler.contactToggle(remoteJid, "markDeleted", true)) return 0;
-        var rows = document.querySelectorAll("[data-id*='" + deletedMessageId + "']");
+        var rows = document.querySelectorAll("[data-id*='" + CSS.escape(String(deletedMessageId)) + "']");
         for (var n = 0; n < rows.length; n++) rows[n].setAttribute("data-incognito-deleted", "true");
         return rows.length;
     }
@@ -241,7 +236,8 @@ function markBlockedRevokeRows(deletedMessageId, remoteJid)
 function onDeletionMessageBlocked(message, remoteJid, messageId, deletedMessageId, participant)
 {
     var isStatus = remoteJid == STATUS_BROADCAST_JID;
-    if (!isStatus) rememberBlockedRevoke(deletedMessageId);
+    if (isStatus) recordBlockedStatusDeletion(deletedMessageId);
+    else rememberBlockedRevoke(deletedMessageId);
 
     // do GUI operations after a small timeout. TODO: move it to injected_ui.js
     setTimeout(function()
@@ -257,7 +253,7 @@ function onDeletionMessageBlocked(message, remoteJid, messageId, deletedMessageI
                     var statusWaitTime = window.WhatsAppAPI != undefined ? 100 : 5000;
                     setTimeout(async function()
                     {
-                        try { await findDeletedMessageAndSaveContents(message, remoteJid, messageId, deletedMessageId, 0, participant); }
+                        try { await findDeletedMessageAndSaveContents(message, remoteJid, messageId, deletedMessageId, participant); }
                         catch (e) { console.warn("WAIncognito: saving a deleted status failed"); }
                     }, statusWaitTime);
                 }
@@ -266,10 +262,6 @@ function onDeletionMessageBlocked(message, remoteJid, messageId, deletedMessageI
 
             // In case the message already appears on screen, mark it in red; rows that appear later are marked when they render
             markBlockedRevokeRows(deletedMessageId, remoteJid);
-            BLOCKED_REVOKE_REMARK_DELAYS_MS.forEach(function(delay)
-            {
-                setTimeout(function() { markBlockedRevokeRows(deletedMessageId, remoteJid); }, delay);
-            });
 
             notifyDeletedMessage("delete", remoteJid, deletedMessageId);
 
@@ -398,75 +390,59 @@ function findStatusMessage(participantJid, deletedMessageId)
     return entry.msgs.getModelsArray().find(function(m) { return m.id && m.id.id == deletedMessageId; }) || null;
 }
 
-// `attempt` counts retries for this one deleted message, so deleted messages don't share a retry budget.
-// `participant` is only used for statuses (remoteJid == status@broadcast): the sender of the status.
-async function findDeletedMessageAndSaveContents(message, remoteJid, messageId, deletedMessageId, attempt = 0, participant = null)
+const pendingDeletedMessages = new Set();
+
+async function findDeletedMessageAndSaveContents(message, remoteJid, messageId, deletedMessageId, participant = null)
 {
-    if (remoteJid == STATUS_BROADCAST_JID)
+    if (pendingDeletedMessages.has(deletedMessageId)) return;
+    pendingDeletedMessages.add(deletedMessageId);
+    try
     {
-        var statusMessage = findStatusMessage(participant, deletedMessageId);
-        if (statusMessage)
+        for (let attempt = 0; attempt <= MAX_DELETED_MSG_SAVE_ATTEMPTS; attempt++)
         {
-            saveDeletedMessage(statusMessage, { participant: participant, remoteJid: remoteJid }, messageId, "status");
-            return;
-        }
-    }
-    else
-    {
-        try
-        {
-            var chat = await getChatByJID(remoteJid, deletedMessageId);
-            if (chat)
+            if (attempt) await sleep(attempt <= 4 ? 500 : 1000);
+            if (remoteJid === STATUS_BROADCAST_JID)
             {
-                if (chat.loadEarlierMsgs)
-                    await chat.loadEarlierMsgs();
-                else
-                    await WhatsAppAPI.LoadEarlierMessages.loadEarlierMsgs({chat: chat});
+                const status = findStatusMessage(participant, deletedMessageId);
+                if (!status) continue;
+                await saveDeletedMessage(status, { participant, remoteJid }, messageId, "status");
+                return;
+            }
 
-                var msgs = chat.msgs.getModelsArray();
-                for (let i = 0; i < msgs.length; i++)
+            try
+            {
+                const chat = await getChatByJID(remoteJid, deletedMessageId);
+                if (!chat) continue;
+                const findLoaded = () => chat.msgs.getModelsArray().find(msg => msg.id.id === deletedMessageId);
+                let original = findLoaded();
+                if (!original)
                 {
-                    if (msgs[i].id.id == deletedMessageId)
-                    {
-                        var saved = await saveDeletedMessage(msgs[i], message.protocolMessage.key, messageId);
-                        if (saved) markBlockedRevokeRows(deletedMessageId, remoteJid);
-                        return;
-                    }
+                    if (chat.loadEarlierMsgs) await chat.loadEarlierMsgs();
+                    else await WhatsAppAPI.LoadEarlierMessages.loadEarlierMsgs({chat});
+                    original = findLoaded();
                 }
-                // We are probably starting up and the original message is not added yet to the message store
+                if (!original) continue;
+                const saved = await saveDeletedMessage(original, message.protocolMessage.key, messageId);
+                if (saved) markBlockedRevokeRows(deletedMessageId, remoteJid);
+                return;
             }
-            else
+            catch (error)
             {
-                console.warn("WAIncognito: Could not find the chat of a deleted message yet");
+                if (WAdebugMode) console.warn("WAIncognito: Deleted message recovery failed", error);
             }
         }
-        catch (e)
-        {
-            // a failed lookup must not end the retries (the chat may simply not be ready yet)
-            console.warn("WAIncognito: looking up a deleted message failed, will retry");
-        }
-    }
-
-    if (attempt >= MAX_DELETED_MSG_SAVE_ATTEMPTS)
-    {
         console.warn("WAIncognito: Giving up on saving a deleted message");
-        return;
     }
-
-    console.warn("WAIncognito: Scheduling deleted message save for later");
-    // short waits first (the original usually shows up within a few seconds), then once a second; still bounded by MAX_DELETED_MSG_SAVE_ATTEMPTS
-    var retryDelay = attempt < 4 ? 500 : 1000;
-    setTimeout(async function() 
+    finally
     {
-        try { await findDeletedMessageAndSaveContents(message, remoteJid, messageId, deletedMessageId, attempt + 1, participant); }
-        catch (e) { console.warn("WAIncognito: saving a deleted message failed"); }
-    }, retryDelay);
+        pendingDeletedMessages.delete(deletedMessageId);
+    }
 }
 
 async function saveDeletedMessage(deletedMessage, deletedMessageKey, revokeMessageID, kind = "deleted")
 {
     // Determine author data
-    var author = deletedMessageKey.participant.split("@")[0].split(":")[0]
+    var author = String(deletedMessageKey.participant || "").split("@")[0].split(":")[0]
     if (author == "")
     {
         // maybe it's an @lid or @g.us
@@ -488,7 +464,7 @@ async function saveDeletedMessage(deletedMessage, deletedMessageKey, revokeMessa
                 encFilehash: deletedMessage.encFilehash, filehash: deletedMessage.filehash, mediaKey: deletedMessage.mediaKey, 
                 type: deletedMessage.type, signal: (new AbortController).signal });
 
-            body = arrayBufferToBase64(decryptedData);
+            body = new Blob([decryptedData], { type: deletedMessage.mimetype || "application/octet-stream" });
 
         }
         catch (e) { console.error(e); }
@@ -555,94 +531,85 @@ async function saveDeletedMessage(deletedMessage, deletedMessageKey, revokeMessa
 // View once feature
 //
 
-async function interceptViewOnceMessages(e2eMessage, messageId) 
+const pendingViewOnceMedia = new Set();
+let viewOnceMediaQueue = Promise.resolve();
+
+function interceptViewOnceMessages(e2eMessage, messageId)
 {
-    if (e2eMessage.viewOnceMessageV2 !== null || e2eMessage.viewOnceMessageV2Extension !== null) 
+    if (!messageId || pendingViewOnceMedia.has(messageId)) return;
+    const wrapped = e2eMessage.viewOnceMessageV2?.message;
+    const media = wrapped?.imageMessage ?? wrapped?.videoMessage ?? e2eMessage.viewOnceMessageV2Extension?.message?.audioMessage;
+    if (!media?.directPath || !media.mimetype || !media.fileEncSha256 || !media.fileSha256 || !media.mediaKey) return;
+    const { directPath, mimetype, fileEncSha256, fileSha256, mediaKey, caption } = media;
+    const type = wrapped?.imageMessage ? "image" : wrapped?.videoMessage ? "video" : "audio";
+
+    // Serialize media downloads separately so frames keep flowing without accumulating downloaded files.
+    pendingViewOnceMedia.add(messageId);
+    viewOnceMediaQueue = viewOnceMediaQueue
+        .then(() => saveViewOnceMedia({ directPath, mimetype, fileEncSha256, fileSha256, mediaKey, caption, type }, messageId))
+        .catch(error => console.warn("WAIncognito: Could not save view-once media", error))
+        .finally(() => pendingViewOnceMedia.delete(messageId));
+}
+
+async function saveViewOnceMedia(media, messageId)
+{
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timeout;
+    const deadline = new Promise((resolve, reject) =>
     {
-        var retrievedMsg = {};
-        var type = "";
-        if (e2eMessage.viewOnceMessageV2 !== null)
+        timeout = setTimeout(() =>
         {
-            if (e2eMessage.viewOnceMessageV2.message.imageMessage !== null) 
-            {
-                retrievedMsg = e2eMessage.viewOnceMessageV2.message.imageMessage;
-                type = "image";
-            }
-            else if (e2eMessage.viewOnceMessageV2.message.videoMessage !== null) 
-            {
-                retrievedMsg = e2eMessage.viewOnceMessageV2.message.videoMessage;
-                type = "video";
-            }
-            else
-            {
-                throw new Error("Unknown viewOnceMessageV2 type");
-            }
-        }
-        else if (e2eMessage.viewOnceMessageV2Extension?.message?.audioMessage !== null) 
-        {
-            retrievedMsg = e2eMessage.viewOnceMessageV2Extension.message.audioMessage;
-            type = "audio";
-        }
-        else 
-        {
-            throw new Error("Unknown viewOnceMessageV2 or viewOnceMessageV2Extension type");
-        }
-        const mediaKeyEncoded = btoa(String.fromCharCode.apply(null, retrievedMsg.mediaKey));
-        const encodedencFileHash = btoa(String.fromCharCode.apply(null, retrievedMsg.fileEncSha256));
-        const encodedfileSha256 = btoa(String.fromCharCode.apply(null, retrievedMsg.fileSha256));
-        
-        if (window.WhatsAppAPI !== undefined)
-        {
-            const decryptedData = await WhatsAppAPI.downloadManager.downloadAndMaybeDecrypt({
-                directPath: retrievedMsg.directPath,
-                encFilehash: encodedencFileHash, filehash: encodedfileSha256, mediaKey: mediaKeyEncoded,
-                type: type, signal: (new AbortController).signal
-            });
-
-            var body = arrayBufferToBase64(decryptedData);
-            var dataURI = "data:" + retrievedMsg.mimetype + ";base64," + body;
-            var caption = retrievedMsg.caption;
-            // store in indexedDB called "view-once" messageID and dataURI 
-            var viewOnceDBOpenRequest = indexedDB.open("viewOnce", 2);
-            viewOnceDBOpenRequest.onupgradeneeded = function (event) {
-                const db = event.target.result;
-                var store = db.createObjectStore('msgs', { keyPath: 'id' });
-                if (WAdebugMode) {
-                    console.log('WhatsIncognito: Deleted messages database generated');
-                }
-                store.createIndex("id_index", "id");
-            };
-            viewOnceDBOpenRequest.onerror = function (e) {
-                console.error("WhatsIncognito: Error opening database");
-                console.error("Error", viewOnceDBOpenRequest);
-                console.error(e);
-            };
-            viewOnceDBOpenRequest.onsuccess = () => {
-                var viewOnceDB = viewOnceDBOpenRequest.result;
-                var viewOnceTranscation = viewOnceDB.transaction('msgs', "readwrite");
-                var viewOnceRequest = viewOnceTranscation.objectStore("msgs").add({ id: messageId, dataURI: dataURI, caption});
-                viewOnceRequest.onerror = (e) => {
-                    if (viewOnceRequest.error.name == "ConstraintError") {
-                        if (WAdebugMode) {
-                            console.log("WhatsIncognito: Not saving message becuase the message ID already exists");
-                        }
-                    }
-
-                    else {
-                        console.warn("WhatsIncognito: Unexpected error saving deleted message");
-                    }
-                };
-            };
-        }
-        else
-        {
-            // retry in 5 seconds
-            // don't know why it's 5 seconds, but that's what is done for decrypting deleted messages 
-            setTimeout(function(){
-                interceptViewOnceMessages(e2eMessage, messageId)
-            }, 5000);
-        }
+            const error = new Error("View-once media save timed out");
+            reject(error);
+            controller.abort(error);
+        }, 60000);
+    });
+    try
+    {
+        await Promise.race([deadline, archiveViewOnceMedia(media, messageId, signal)]);
     }
+    finally
+    {
+        clearTimeout(timeout);
+    }
+}
+
+async function archiveViewOnceMedia(media, messageId, signal)
+{
+    const db = await openMessageArchive("viewOnce");
+    signal.throwIfAborted();
+    while (!window.WhatsAppAPI?.downloadManager?.downloadAndMaybeDecrypt)
+    {
+        await sleep(5000);
+        signal.throwIfAborted();
+    }
+    const decryptedData = await window.WhatsAppAPI.downloadManager.downloadAndMaybeDecrypt({
+        directPath: media.directPath,
+        encFilehash: btoa(String.fromCharCode(...media.fileEncSha256)),
+        filehash: btoa(String.fromCharCode(...media.fileSha256)),
+        mediaKey: btoa(String.fromCharCode(...media.mediaKey)),
+        type: media.type,
+        signal
+    });
+    signal.throwIfAborted();
+
+    const blob = new Blob([decryptedData], { type: media.mimetype });
+    await new Promise((resolve, reject) =>
+    {
+        const transaction = db.transaction("msgs", "readwrite");
+        const request = transaction.objectStore("msgs").add({ id: messageId, blob, caption: media.caption });
+        transaction.oncomplete = () =>
+        {
+            document.dispatchEvent(new CustomEvent("onViewOnceMediaSaved", { detail: messageId }));
+            resolve();
+        };
+        transaction.onabort = () =>
+        {
+            if (request.error?.name === "ConstraintError") resolve();
+            else reject(transaction.error);
+        };
+    });
 }
 
 
@@ -656,7 +623,8 @@ async function decryptE2EMessagesFromNode(node)
     // decrypt the signal message
     try
     {
-        return MultiDevice.decryptE2EMessagesFromMessageNode(node);
+        const decrypted = await MultiDevice.decryptE2EMessagesFromMessageNode(node);
+        return decrypted.map(entry => entry.message);
     }
     catch (exception)
     {
@@ -731,9 +699,10 @@ async function saveArchiveRecord(record, legacyStoreName)
 
     return new Promise(function(resolve)
     {
-        var request = window.deletedMessagesDB.transaction(legacyStoreName, "readwrite").objectStore(legacyStoreName).put(record);
-        request.onsuccess = function() { resolve("legacy"); };
-        request.onerror = function() { console.warn("WAIncognito: could not save archive record"); resolve(null); };
+        const transaction = window.deletedMessagesDB.transaction(legacyStoreName, "readwrite");
+        transaction.objectStore(legacyStoreName).put(record);
+        transaction.oncomplete = function() { resolve("legacy"); };
+        transaction.onabort = function() { console.warn("WAIncognito: could not save archive record"); resolve(null); };
     });
 }
 
@@ -786,14 +755,7 @@ async function loadEphemeralRecord(id)
     });
 }
 
-// The id of the status shown in the status viewer, from the props of its React fibers. null when not found.
 var statusViewerIdResolutions = 0;
-function findStatusMessageIdInFiber(fiber)
-{
-    var message = findStatusMessageInFiber(fiber);
-    return message ? message.id.id : null;
-}
-
 // The message model of the status shown in the status viewer, from the props of its React fibers. null when not found.
 function findStatusMessageInFiber(fiber)
 {
@@ -809,26 +771,6 @@ function findStatusMessageInFiber(fiber)
         }
     }
     return null;
-}
-
-// Is there an archived copy of this message id? Never throws.
-async function isMessageArchived(messageId)
-{
-    try
-    {
-        var db = window.deletedMessagesDB;
-        if (!db || !db.objectStoreNames.contains("msgs")) return false;
-        return await new Promise(function(resolve)
-        {
-            var request = db.transaction("msgs", "readonly").objectStore("msgs").get(messageId);
-            request.onsuccess = function() { resolve(request.result != null); };
-            request.onerror = function() { resolve(false); };
-        });
-    }
-    catch (e)
-    {
-        return false;
-    }
 }
 
 // Sends a text message through WhatsApp's own send function (found with findExport). -> {ok, error?}. Never throws.
@@ -885,7 +827,7 @@ function registerCoreDiagnostics()
     Diagnostics.register("status", "hook", "status-viewer-id", function() { return statusViewerIdResolutions; });
     Diagnostics.register("send", "export", "sendTextMsgToChat", function() { return findSendTextFunction() != null; });
     Diagnostics.register("send", "export", "addAndSendMsgToChat", function() { return findAddAndSendFunction() != null; });
-    Diagnostics.register("core", "hook", "interception", function() { return isInitializing === false; });
+    Diagnostics.register("core", "hook", "interception", function() { return isInterceptionWorking; });
     Diagnostics.register("core", "db", "deletedMsgs", function() { return window.deletedMessagesDB != null; });
     Diagnostics.register("archive", "db", "deletedMsgs v3 stores", function()
     {
@@ -1007,40 +949,6 @@ function hookLogs()
 
 // Schema of the plaintext `deletedMsgs` DB.
 //   v1: msgs   v2: msgs.originalID_index   v3: edits + ephemeral stores
-// The stores are created whenever they are missing, whatever the old version says, because some users
-// have a v3 database that was bumped without the new stores. See openDatabaseHealing (core/idb_open.js).
-var DELETED_MSGS_DB_VERSION = 3;
-
-function upgradeDeletedMsgsDB(db, txn, oldVersion)
-{
-    if (!db.objectStoreNames.contains('msgs'))
-    {
-        var store = db.createObjectStore('msgs', { keyPath: 'id' });
-        console.log('WhatsIncognito: Deleted messages database generated');
-        store.createIndex("originalID_index", "originalID");
-    }
-    else if (oldVersion < 2 && txn)
-    {
-        txn.objectStore("msgs").createIndex("originalID_index", "originalID");
-    }
-
-    if (!db.objectStoreNames.contains("edits"))
-    {
-        var edits = db.createObjectStore('edits', { keyPath: 'id' });
-        edits.createIndex("targetId_index", "targetId");
-    }
-    if (!db.objectStoreNames.contains("ephemeral"))
-    {
-        var ephemeral = db.createObjectStore('ephemeral', { keyPath: 'id' });
-        ephemeral.createIndex("chatJid_index", "chatJid");
-    }
-}
-
-function isDeletedMsgsDBHealthy(db)
-{
-    return db.objectStoreNames.contains("msgs") && db.objectStoreNames.contains("edits") && db.objectStoreNames.contains("ephemeral");
-}
-
 function initializeDeletedMessagesDB()
 {
     return openDatabaseHealing({
@@ -1059,21 +967,38 @@ function initializeDeletedMessagesDB()
 }
 
 
-async function checkNodeEncoderSanity(originalFrame, isIncoming=false)
+async function decodeAndCheckStanza(frame, isIncoming)
 {
-    var flags = new Uint8Array(originalFrame)[0];
-    var decryptedFrameOpened = originalFrame.slice(1);
-    if (flags & 2)
+    let stanzaBytes = new Uint8Array(frame, 1);
+    let node;
+    try
     {
-        // zlib compressed. decompress
-        decryptedFrameOpened = toArrayBuffer(pako.inflate(new Uint8Array(decryptedFrameOpened)));
+        node = await nodeReaderWriter.decodeStanza(frame, async compressed =>
+        {
+            const inflated = await gzipInflate(compressed);
+            stanzaBytes = new Uint8Array(inflated);
+            return inflated;
+        });
     }
+    catch (error)
+    {
+        if (!isIncoming || !error?.message?.includes("stream end")) warnIfInterceptionDoesNotRecover();
+        throw error;
+    }
+    if (!hasDecodedStanza && !WAPassthroughWithDebug)
+    {
+        hasDecodedStanza = true;
+        clearTimeout(interceptionWarningTimer);
+    }
+    if (!WAPassthroughWithDebug) await checkNodeEncoderSanity(node, stanzaBytes, isIncoming);
+    return node;
+}
 
-    var realNode = await nodeReaderWriter.decodeStanza(originalFrame, gzipInflate);
-
-    // sanity check that our node parsing is deterministic
-    var encodedNodeData = await nodeReaderWriter.encodeStanza(realNode, isIncoming);
-    var looksGood = isEqualArray(new Uint8Array(decryptedFrameOpened), encodedNodeData.slice(1));
+// Check the original stanza before the node is passed to interception.
+async function checkNodeEncoderSanity(node, stanzaBytes, isIncoming)
+{
+    var encodedNodeData = await nodeReaderWriter.encodeStanza(node, isIncoming);
+    var looksGood = isEqualArray(stanzaBytes, encodedNodeData.subarray(1));
     if (!looksGood && !isIncoming)
     {
         waDebugBreak();
@@ -1086,3 +1011,5 @@ async function checkNodeEncoderSanity(originalFrame, isIncoming=false)
         //debugger;
     }
 }
+document.dispatchEvent(new CustomEvent("waIncognitoPageReady"));
+if (NodeHandler.settingsReady()) document.dispatchEvent(new CustomEvent("waIncognitoPreferencesApplied"));
