@@ -1,10 +1,19 @@
 // wsHook - WebSocket Interception
 // based on https://github.com/skepticfx/wshook
 
-var wsHook = {};
-
 (function() 
 {
+	const hookKey = Symbol.for("WAIncognito.wsHook");
+	const _WS = window.WebSocket;
+	const installedHook = _WS[hookKey];
+	if (installedHook)
+	{
+		// Recover the shared reference if the wrapper survived but the page global did not.
+		window.wsHook = installedHook;
+		return;
+	}
+
+	const wsHook = {};
 	var before = wsHook.before = function(data, url) 
 	{
 		return data;
@@ -19,10 +28,8 @@ var wsHook = {};
 		wsHook.after = after;
 	}
 
-	var _WS = WebSocket; // save the original constructor
-
 	// hook it
-	WebSocket = function(url, protocols) 
+	const hookedWebSocket = function(url, protocols)
 	{
 		var WSObject;
 		this.url = url;
@@ -72,29 +79,31 @@ var wsHook = {};
 		});
 
 		return WSObject;
+	};
+	Object.defineProperty(hookedWebSocket, hookKey, { value: wsHook });
+	window.WebSocket = hookedWebSocket;
+	window.wsHook = wsHook;
+
+	// Copy the fields so interception can change the message data.
+	function MutableMessageEvent(o)
+	{
+		this.bubbles = o.bubbles || false;
+		this.cancelBubble = o.cancelBubble || false;
+		this.cancelable = o.cancelable || false;
+		this.currentTarget = o.currentTarget || null;
+		this.data = o.data || null;
+		this.defaultPrevented = o.defaultPrevented || false;
+		this.eventPhase = o.eventPhase || 0;
+		this.lastEventId = o.lastEventId || "";
+		this.origin = o.origin || "";
+		this.path = o.path || new Array(0);
+		this.ports = o.parts || new Array(0);
+		this.returnValue = o.returnValue || true;
+		this.source = o.source || null;
+		this.srcElement = o.srcElement || null;
+		this.target = o.target || null;
+		this.timeStamp = o.timeStamp || null;
+		this.type = o.type || "message";
+		this.__proto__ = o.__proto__ || MessageEvent.__proto__;
 	}
 })();
-
-// Mutable MessageEvent.
-// Subclasses MessageEvent and makes data, origin and other MessageEvent properites mutatble.
-function MutableMessageEvent(o) 
-{
-	this.bubbles = o.bubbles || false;
-	this.cancelBubble = o.cancelBubble || false;
-	this.cancelable = o.cancelable || false;
-	this.currentTarget = o.currentTarget || null;
-	this.data = o.data || null;
-	this.defaultPrevented = o.defaultPrevented || false;
-	this.eventPhase = o.eventPhase || 0;
-	this.lastEventId = o.lastEventId || "";
-	this.origin = o.origin || "";
-	this.path = o.path || new Array(0);
-	this.ports = o.parts || new Array(0);
-	this.returnValue = o.returnValue || true;
-	this.source = o.source || null;
-	this.srcElement = o.srcElement || null;
-	this.target = o.target || null;
-	this.timeStamp = o.timeStamp || null;
-	this.type = o.type || "message";
-	this.__proto__ = o.__proto__ || MessageEvent.__proto__;
-}

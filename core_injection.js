@@ -1,6 +1,6 @@
 // Ordered classic scripts can download together while retaining their execution order.
 const pageScripts = [
-    "core/ws_hook.js", // Install the hook before WhatsApp opens its socket.
+    "core/ws_hook.js", // Fall back to page injection when the manifest hook is unavailable.
     "core/archives.js",
     "lib/pbf.3.0.5.min.js",
     "lib/libsignal-protocol-ee5b8ba.min.js",
