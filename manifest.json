@@ -20,7 +20,7 @@
    [
     {
       "matches": ["https://web.whatsapp.com/*"],
-      "js": ["core/comms_worker_fix.js", "core/ws_hook.js"],
+      "js": ["core/comms_worker_fix.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
