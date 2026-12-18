@@ -15,7 +15,8 @@ var autoReceiptOnReplay = true;
 
 var STATUS_BROADCAST_JID = "status@broadcast";
 
-var isInitializing = true;
+let hasDecodedStanza = false;
+let isInterceptionWorking = false;
 let interceptionWarningTimer;
 var readReceiptExceptions = new Map();
 var blockedChats = new Map();
@@ -39,11 +40,11 @@ var WAPassthroughWithDebug = false;
 
 function warnIfInterceptionDoesNotRecover()
 {
-    if (!isInitializing || interceptionWarningTimer !== undefined || WAPassthroughWithDebug) return;
+    if (hasDecodedStanza || interceptionWarningTimer !== undefined || WAPassthroughWithDebug) return;
     // Give reconnects and subsequent packets a chance to recover from the first failed decode.
     interceptionWarningTimer = setTimeout(() =>
     {
-        if (isInitializing && !WAPassthrough && !WAPassthroughWithDebug)
+        if (!hasDecodedStanza && !WAPassthrough && !WAPassthroughWithDebug)
             document.dispatchEvent(new CustomEvent("waIncognitoInterceptionFailed"));
     }, 5000);
 }
@@ -90,6 +91,13 @@ wsHook.before = function (originalData, url)
         const packedNode = didBlockNode
             ? await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, false)
             : originalData;
+
+        if (!isInterceptionWorking && decryptedNodes.length)
+        {
+            isInterceptionWorking = true;
+            console.log("WhatsIncognito: Interception is working.");
+            document.dispatchEvent(new CustomEvent("onInterceptionWorking", { detail: JSON.stringify({ isInterceptionWorking: true }) }));
+        }
 
         return packedNode;
     }
@@ -819,7 +827,7 @@ function registerCoreDiagnostics()
     Diagnostics.register("status", "hook", "status-viewer-id", function() { return statusViewerIdResolutions; });
     Diagnostics.register("send", "export", "sendTextMsgToChat", function() { return findSendTextFunction() != null; });
     Diagnostics.register("send", "export", "addAndSendMsgToChat", function() { return findAddAndSendFunction() != null; });
-    Diagnostics.register("core", "hook", "interception", function() { return isInitializing === false; });
+    Diagnostics.register("core", "hook", "interception", function() { return isInterceptionWorking; });
     Diagnostics.register("core", "db", "deletedMsgs", function() { return window.deletedMessagesDB != null; });
     Diagnostics.register("archive", "db", "deletedMsgs v3 stores", function()
     {
@@ -977,11 +985,10 @@ async function decodeAndCheckStanza(frame, isIncoming)
         if (!isIncoming || !error?.message?.includes("stream end")) warnIfInterceptionDoesNotRecover();
         throw error;
     }
-    if (isInitializing && !WAPassthroughWithDebug)
+    if (!hasDecodedStanza && !WAPassthroughWithDebug)
     {
-        isInitializing = false;
+        hasDecodedStanza = true;
         clearTimeout(interceptionWarningTimer);
-        console.log("WhatsIncognito: Interception is working.");
     }
     if (!WAPassthroughWithDebug) await checkNodeEncoderSanity(node, stanzaBytes, isIncoming);
     return node;
