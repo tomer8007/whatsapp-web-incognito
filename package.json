@@ -14,6 +14,7 @@
     "build:firefox": "node scripts/build.mjs --target=firefox",
     "build:android": "node scripts/build.mjs --target=geckoview",
     "build:electron": "node scripts/build.mjs --target=electron",
+    "build:tauri": "node scripts/build.mjs --target=tauri",
     "package": "node scripts/package-ext.mjs",
     "package:ext": "node scripts/package-ext.mjs",
     "package:chrome": "node scripts/package-ext.mjs --browser=chrome",
@@ -27,7 +28,11 @@
     "check": "node scripts/one.mjs --no-app",
     "verify": "node scripts/verify-bundles.mjs",
     "pretest": "node scripts/build.mjs --target=electron",
-    "test": "node --test \"app/electron/*.test.js\" scripts/update-arch-repo.test.mjs",
+    "test": "node --test \"app/electron/*.test.js\" popup.test.js \"shared/*.test.js\" scripts/update-arch-repo.test.mjs scripts/collect-artifacts.test.mjs",
+    "test:tauri": "node --test \"tauri/src/tests/*.test.js\"",
+    "collect:artifacts": "node scripts/collect-artifacts.mjs",
+    "package:tauri": "cd tauri/src-tauri && pnpm exec tauri build",
+    "package:tauri:deb": "cd tauri/src-tauri && pnpm exec tauri build --bundles deb",
     "dev": "node scripts/dev.mjs",
     "watch": "node scripts/dev.mjs --no-launch",
     "start": "electron . --no-sandbox",
@@ -36,6 +41,7 @@
     "one": "node scripts/one.mjs"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "electron": "^44.4.5",
     "electron-builder": "^26.15.3"
   },

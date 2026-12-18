@@ -34,7 +34,7 @@ on:
         required: false
         default: all
         type: choice
-        options: [all, extension, electron, android]
+        options: [all, extension, electron, tauri, android]
       bump_manifest:
         description: 'Rewrite package.json to <version> and commit to master'
         required: false
@@ -546,6 +546,7 @@ jobs:
         run: pnpm run build:electron
 
       - name: Package
+        shell: bash
         env:
           # Only consulted when CSC_LINK is unset. With a certificate installed,
           # electron-builder uses that and never reaches auto-discovery.
@@ -641,12 +642,88 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
+  # Tauri desktop builds (Linux + Windows).
+  # ---------------------------------------------------------------------------
+  build-tauri:
+    name: build tauri (${{ matrix.name }})
+    needs: [resolve, verify]
+    if: needs.resolve.outputs.should_release == 'true' && (needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'electron' || needs.resolve.outputs.targets == 'tauri')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-latest }
+          - { name: windows-x64, os: windows-latest }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebView dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libgtk-3-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri/src-tauri
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Tauri
+        shell: bash
+        working-directory: tauri/src-tauri
+        run: pnpm exec tauri build
+
+      - name: Collect bundles
+        shell: bash
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "artifacts/$MATRIX_NAME"
+          find tauri/src-tauri/target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.appimage' \
+               -o -name '*.exe' -o -name '*.msi' -o -name '*.pkg.tar.zst' \) \
+            -exec cp {} "artifacts/$MATRIX_NAME/" \;
+          if [ -z "$(ls -A "artifacts/$MATRIX_NAME")" ]; then
+            echo "::error::tauri build produced no bundles for $MATRIX_NAME."
+            find tauri/src-tauri/target/release -maxdepth 3 -type f | head -50 || true
+            exit 1
+          fi
+          ls -l "artifacts/$MATRIX_NAME"
+
+      - name: Upload Tauri bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-${{ matrix.name }}
+          path: artifacts/**
+          retention-days: 14
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
   # Publish. The explicit result check is required: a skipped build job (because
   # targets=extension) would otherwise skip the whole publish chain.
   # ---------------------------------------------------------------------------
   publish:
     name: publish
-    needs: [resolve, verify, build-extension, build-electron, build-android]
+    needs: [resolve, verify, build-extension, build-electron, build-android, build-tauri]
     if: >-
       always()
       && needs.resolve.result == 'success'
@@ -655,6 +732,7 @@ jobs:
       && (needs.build-extension.result == 'success' || needs.build-extension.result == 'skipped')
       && (needs.build-electron.result == 'success' || needs.build-electron.result == 'skipped')
       && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
+      && (needs.build-tauri.result == 'success' || needs.build-tauri.result == 'skipped')
     runs-on: ubuntu-latest
 
     steps:

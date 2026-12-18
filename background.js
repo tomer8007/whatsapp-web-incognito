@@ -245,45 +245,8 @@ if (
     }
   } catch (e) {}
 
-  // Scheduled message outbox (HAG-64): only mark sent when a live tab explicitly acknowledges execution.
-  if (typeof chrome !== 'undefined' && chrome.alarms && chrome.alarms.create && tabsApi) {
-    try { chrome.alarms.create('scheduled-message-check', { periodInMinutes: 1 }); } catch (e) {}
-    chrome.alarms.onAlarm.addListener(function (alarm) {
-      if (!alarm || alarm.name !== 'scheduled-message-check') return;
-      storageGet(['scheduled_messages']).then(function (res) {
-        var queue = Array.isArray(res && res.scheduled_messages) ? res.scheduled_messages : [];
-        if (!queue.length) return;
-        var now = Date.now();
-        var due = queue.filter(function (q) { return q && q.status === 'pending' && q.scheduled_timestamp <= now; });
-        if (!due.length) return;
-
-        tabsApi.query({ url: 'https://web.whatsapp.com/*' }, function (tabs) {
-          if (!Array.isArray(tabs) || tabs.length === 0) return;
-          var targetTab = tabs.find(function (t) { return t && t.active; }) || tabs[0];
-          if (!targetTab || targetTab.id === undefined) return;
-
-          var pendingAck = due.length;
-          var changed = false;
-          due.forEach(function (item) {
-            try {
-              tabsApi.sendMessage(targetTab.id, { name: 'sendScheduled', item: item }, function (reply) {
-                var lastErr = runtimeApi && runtimeApi.lastError;
-                if (!lastErr && reply && reply.ok === true) {
-                  item.status = 'sent';
-                  item.sent_at = Date.now();
-                  changed = true;
-                }
-                pendingAck--;
-                if (pendingAck === 0 && changed) {
-                  storageSet({ scheduled_messages: queue });
-                }
-              });
-            } catch (e) {
-              pendingAck--;
-            }
-          });
-        });
-      });
-    });
-  }
+  // The scheduled-message outbox is not wired anywhere: the manifest does not grant
+  // "alarms", nothing enqueues messages, and no page script answers "sendScheduled".
+  // The pure queue lives in app/electron/scheduled_queue.js (and its Rust port) so a
+  // future wiring has a tested core; this background cannot send anything today.
 })();

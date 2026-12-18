@@ -61,6 +61,27 @@ const readSrc = (p) => {
 const MAIN_GROUP = [...MAIN_CRITICAL, ...MAIN_REST];
 const UI_GROUP = UI;
 
+// A-version — the version is declared in three files and the release workflow bumps
+// only package.json. A stale Tauri config or Cargo manifest would ship an installer
+// labelled with the previous version, which no runtime test can catch.
+check('A-version', 'package.json, tauri.conf.json and Cargo.toml agree on the version', () => {
+  const pkg = readJSON(join(ROOT, 'package.json'));
+  const confPath = join(ROOT, 'tauri', 'src-tauri', 'tauri.conf.json');
+  const tauri = readJSON(confPath);
+  // tauri.conf.json may inline the version or point at a package.json.
+  const tauriVersion = /\.json$/.test(tauri.version)
+    ? readJSON(resolve(dirname(confPath), tauri.version)).version
+    : tauri.version;
+  const cargoVersion = /^version\s*=\s*"([^"]+)"/m.exec(
+    readSrc(join(ROOT, 'tauri', 'src-tauri', 'Cargo.toml'))
+  )?.[1];
+  const agree = pkg.version === tauriVersion && pkg.version === cargoVersion;
+  return (
+    agree ||
+    `version drift: package.json=${pkg.version} tauri.conf.json=${tauriVersion} Cargo.toml=${cargoVersion}`
+  );
+});
+
 /** Top-level (column-0) declarations, which is what actually shares a scope. */
 function topLevelDecls(files) {
   const map = new Map();

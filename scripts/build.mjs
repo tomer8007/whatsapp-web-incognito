@@ -24,7 +24,7 @@ import {
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { MAIN_CRITICAL, MAIN_REST, DEFERRED, UI, CSS, IMAGE_ASSETS } from './bundle-defs.mjs';
+import { MAIN_CRITICAL, MAIN_REST, DEFERRED, UI, CSS, IMAGE_ASSETS, DESKTOP_UA } from './bundle-defs.mjs';
 
 const require = createRequire(import.meta.url);
 const WAISettingsSchema = require('../shared/settings_schema.js');
@@ -32,6 +32,8 @@ const WAISettingsSchema = require('../shared/settings_schema.js');
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
 const EBUILD = join(ROOT, 'app', '.build');
+const TAURI_BUILD = join(ROOT, 'tauri', 'src-tauri', 'build-artifacts');
+const TAURI_GEN = join(ROOT, 'tauri', 'src-tauri', 'gen');
 
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(`--${n}`);
@@ -304,11 +306,11 @@ function buildGeckoView(manifest, files) {
 
 // ---------------------------------------------------------------- electron target
 
-function buildElectron(manifest, files) {
-  assertFilesExist([...MAIN_CRITICAL, ...MAIN_REST, ...DEFERRED, ...UI, ...CSS], 'electron');
+function buildElectron(manifest, files, outDir = EBUILD, label = 'electron') {
+  assertFilesExist([...MAIN_CRITICAL, ...MAIN_REST, ...DEFERRED, ...UI, ...CSS], label);
 
-  rmSync(EBUILD, { recursive: true, force: true });
-  mkdirSync(EBUILD, { recursive: true });
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(outDir, { recursive: true });
 
   // The three (or four, with --lazy) bundles are SEPARATE FILES and are injected as
   // separate webFrame.executeJavaScript calls. C3/A1: collapsing main and ui into one
@@ -320,11 +322,11 @@ function buildElectron(manifest, files) {
   const ui = banner(UI);
   const deferred = banner(DEFERRED);
 
-  writeFileSync(join(EBUILD, 'critical.js'), critical);
-  writeFileSync(join(EBUILD, 'main-rest.js'), rest);
-  writeFileSync(join(EBUILD, 'ui.js'), ui);
-  writeFileSync(join(EBUILD, 'deferred.js'), deferred);
-  writeFileSync(join(EBUILD, 'styles.js'), cssInjector(CSS));
+  writeFileSync(join(outDir, 'critical.js'), critical);
+  writeFileSync(join(outDir, 'main-rest.js'), rest);
+  writeFileSync(join(outDir, 'ui.js'), ui);
+  writeFileSync(join(outDir, 'deferred.js'), deferred);
+  writeFileSync(join(outDir, 'styles.js'), cssInjector(CSS));
 
   // C4: images inline as data: URIs. A missing one is a silently broken menu icon, so
   // this throws rather than degrading.
@@ -343,7 +345,7 @@ function buildElectron(manifest, files) {
       missingAssets.join('\n  ')
     );
   }
-  writeFileSync(join(EBUILD, 'assets.json'), JSON.stringify(assets, null, 2));
+  writeFileSync(join(outDir, 'assets.json'), JSON.stringify(assets, null, 2));
 
   // Page-world shim. The build-time literals are substituted here so the page can
   // answer getOptions synchronously (C4 — a round-trip to the main process would race
@@ -366,15 +368,15 @@ function buildElectron(manifest, files) {
   if (left.length) {
     throw new Error(`electron: unsubstituted build placeholder(s) in shim.js: ${left.join(', ')}`);
   }
-  writeFileSync(join(EBUILD, 'shim.js'), shimOut);
+  writeFileSync(join(outDir, 'shim.js'), shimOut);
 
   // Socket liveness tracker for the shim (injected by the preload as a separate
   // artifact, before the shim runs).
-  writeFileSync(join(EBUILD, 'socket-tracker.js'), readSource(join(ROOT, 'app', 'electron', 'socket_tracker.js')));
+  writeFileSync(join(outDir, 'socket-tracker.js'), readSource(join(ROOT, 'app', 'electron', 'socket_tracker.js')));
 
   // Ship the manifest-derived file list so CI can build an explicit allowlist instead
   // of `mv !(release|.github)`, which would leak app/ and scripts/ into the zip.
-  writeFileSync(join(EBUILD, 'ext-files.json'), `${JSON.stringify(files, null, 2)}\n`);
+  writeFileSync(join(outDir, 'ext-files.json'), `${JSON.stringify(files, null, 2)}\n`);
 
   const meta = {
     version: pkg.version,
@@ -391,11 +393,11 @@ function buildElectron(manifest, files) {
     },
     whatsapp: 'https://web.whatsapp.com/',
   };
-  writeFileSync(join(EBUILD, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
+  writeFileSync(join(outDir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
 
   const b = meta.bytes;
   const total = b.critical + b.rest + b.ui + b.deferred;
-  console.log(`  electron   ${relative(ROOT, EBUILD)}  (${human(dirSize(EBUILD))})`);
+  console.log(`  ${label.padEnd(10)} ${relative(ROOT, outDir)}  (${human(dirSize(outDir))})`);
   console.log(`              critical ${human(b.critical)}  rest ${human(b.rest)}  ui ${human(b.ui)}  deferred ${human(b.deferred)}  = ${human(total)}`);
   if (!flag('lazy')) {
     // With --lazy, only `critical` loads at document_start; rest+ui+deferred are pulled
@@ -407,6 +409,56 @@ function buildElectron(manifest, files) {
       `(${deferredShare.toFixed(1)}% of the JS payload) past document_start`
     );
   }
+}
+
+/**
+ * Tauri target: the same canonical bundles the Electron shell injects, emitted where
+ * `tauri/src-tauri/artifacts.rs` can `include_str!` them, plus the generated JSON the
+ * Rust side treats as the single source of truth for prefs and the UA policy.
+ *
+ * Deliberately built on top of buildElectron rather than forked: the injection payload
+ * is the product, and two builders would drift silently.
+ */
+function buildTauri(manifest, files) {
+  buildElectron(manifest, files, TAURI_BUILD, 'tauri');
+
+  // Page hooks that Electron reads from app/electron/page-hooks at runtime. The Tauri
+  // shell has no preload directory to read from, so they are compile-time artifacts.
+  for (const hook of ['native-ws.js', 'diagnostics.js']) {
+    cpSync(join(ROOT, 'app', 'electron', 'page-hooks', hook), join(TAURI_BUILD, hook));
+  }
+  cpSync(join(ROOT, 'images', 'icon_128_blue.png'), join(TAURI_BUILD, 'icon-128.png'));
+
+  mkdirSync(TAURI_GEN, { recursive: true });
+
+  // The floor lives in app/electron/user-agent.js today. Read it instead of copying the
+  // number, so a raised floor cannot leave the Tauri target silently permissive.
+  const { MIN_CHROMIUM_MAJOR } = require('../app/electron/user-agent.js');
+  writeFileSync(join(TAURI_GEN, 'ua.json'), `${JSON.stringify({
+    desktopUA: DESKTOP_UA,
+    minChromiumMajor: MIN_CHROMIUM_MAJOR,
+  }, null, 2)}\n`);
+
+  // The shell validates every write, so the bounds and choices must come from the same
+  // schema the page renders, not from a second hand-maintained table.
+  writeFileSync(join(TAURI_GEN, 'settings-schema.json'), `${JSON.stringify({
+    groups: WAISettingsSchema.GROUPS,
+    specs: WAISettingsSchema.specsFor('all'),
+    defaults: WAISettingsSchema.defaults('all'),
+    sharedDefaults: WAISettingsSchema.defaults('shared'),
+    numericRanges: WAISettingsSchema.numericRanges('all'),
+    quickToggles: WAISettingsSchema.quickToggles().map((s) => s.key),
+  }, null, 2)}\n`);
+
+  // Same lists the Electron session filter uses, from shared/request_policy.js.
+  const RequestPolicy = require('../shared/request_policy.js');
+  writeFileSync(join(TAURI_GEN, 'blocked-hosts.json'), `${JSON.stringify({
+    telemetryHosts: RequestPolicy.TELEMETRY_HOSTS,
+    pushHosts: RequestPolicy.PUSH_HOSTS,
+    firstPartySuffixes: RequestPolicy.FIRST_PARTY_SUFFIXES,
+  }, null, 2)}\n`);
+
+  console.log(`  tauri-gen  ${relative(ROOT, TAURI_GEN)}  (ua.json, settings-schema.json, blocked-hosts.json)`);
 }
 
 function extname(p) {
@@ -424,6 +476,8 @@ const files = collectFiles(manifest);
 if (flag('clean')) {
   rmSync(DIST, { recursive: true, force: true });
   rmSync(EBUILD, { recursive: true, force: true });
+  rmSync(TAURI_BUILD, { recursive: true, force: true });
+  rmSync(TAURI_GEN, { recursive: true, force: true });
   rmSync(join(ROOT, 'app', 'android', 'app', 'src', 'main', 'assets', 'waincognito'), { recursive: true, force: true });
   console.log('removed dist/, app/.build/, and android assets');
   process.exit(0);
@@ -442,7 +496,8 @@ for (const t of targets) {
   else if (t === 'chrome') buildChrome(manifest, files);
   else if (t === 'electron') buildElectron(manifest, files);
   else if (t === 'geckoview') buildGeckoView(manifest, files);
-  else throw new Error(`Unknown target "${t}". Use firefox, chrome, electron, geckoview, android, or extension.`);
+  else if (t === 'tauri') buildTauri(manifest, files);
+  else throw new Error(`Unknown target "${t}". Use firefox, chrome, electron, geckoview, android, tauri, or extension.`);
 }
 
 console.log('\nLoad unpacked:  Chrome -> dist/extension/chrome    Firefox -> dist/extension/firefox');
