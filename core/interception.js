@@ -16,6 +16,7 @@ var autoReceiptOnReplay = true;
 var STATUS_BROADCAST_JID = "status@broadcast";
 
 var isInitializing = true;
+let interceptionWarningTimer;
 var readReceiptExceptions = new Map();
 var blockedChats = new Map();
 var deviceTypesPerMessage = new Map();
@@ -35,6 +36,17 @@ var WALogs = false;
 var xmlDebugging = true;
 var WAPassthrough = false;
 var WAPassthroughWithDebug = false;
+
+function warnIfInterceptionDoesNotRecover()
+{
+    if (!isInitializing || interceptionWarningTimer !== undefined || WAPassthroughWithDebug) return;
+    // Give reconnects and subsequent packets a chance to recover from the first failed decode.
+    interceptionWarningTimer = setTimeout(() =>
+    {
+        if (isInitializing && !WAPassthrough && !WAPassthroughWithDebug)
+            document.dispatchEvent(new CustomEvent("waIncognitoInterceptionFailed"));
+    }, 5000);
+}
 
 initialize();
 
@@ -79,18 +91,13 @@ wsHook.before = function (originalData, url)
             ? await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, false)
             : originalData;
 
-        if (isInitializing)
-        {
-            isInitializing = false;
-            console.log("WhatsIncognito: Interception is working.");
-        }
-
         return packedNode;
     }
     catch (exception)
     {
         if (typeof(exception) == "string" && exception.includes("counter"))
         {
+            warnIfInterceptionDoesNotRecover();
             if (WAdebugMode) console.log(exception);
             return originalData;
         }
@@ -164,6 +171,7 @@ wsHook.after = function (messageEvent, url)
         if (exception.message && exception.message.includes("stream end")) return messageEvent;
         if (typeof(exception) == "string" && exception.includes("counter"))
         {
+            warnIfInterceptionDoesNotRecover();
             if (WAdebugMode) console.log(exception);
             return messageEvent;
         }
@@ -954,12 +962,27 @@ function initializeDeletedMessagesDB()
 async function decodeAndCheckStanza(frame, isIncoming)
 {
     let stanzaBytes = new Uint8Array(frame, 1);
-    const node = await nodeReaderWriter.decodeStanza(frame, async compressed =>
+    let node;
+    try
     {
-        const inflated = await gzipInflate(compressed);
-        stanzaBytes = new Uint8Array(inflated);
-        return inflated;
-    });
+        node = await nodeReaderWriter.decodeStanza(frame, async compressed =>
+        {
+            const inflated = await gzipInflate(compressed);
+            stanzaBytes = new Uint8Array(inflated);
+            return inflated;
+        });
+    }
+    catch (error)
+    {
+        if (!isIncoming || !error?.message?.includes("stream end")) warnIfInterceptionDoesNotRecover();
+        throw error;
+    }
+    if (isInitializing && !WAPassthroughWithDebug)
+    {
+        isInitializing = false;
+        clearTimeout(interceptionWarningTimer);
+        console.log("WhatsIncognito: Interception is working.");
+    }
     if (!WAPassthroughWithDebug) await checkNodeEncoderSanity(node, stanzaBytes, isIncoming);
     return node;
 }

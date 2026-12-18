@@ -276,6 +276,8 @@ I18N_DICT["en"] = {
     "settings.categories": "Settings categories",
     "state.off": "off",
     "state.on": "on",
+    "startup.body": "WAIncognito could not load its scripts or apply its settings. Refresh WhatsApp Web and try again.",
+    "startup.title": "WAIncognito could not start",
     "status.deletedBySender": "Deleted by sender",
     "status.done": "Files: {n}",
     "status.download": "Download this status",

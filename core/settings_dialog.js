@@ -281,7 +281,7 @@ export function openSettingsDialog(initial)
         return;
     }
     if (!ensureExtensionContext()) return; // the extension was reloaded: ask for a tab reload instead of an empty popup
-    if (typeof checkInterception == "function" && !checkInterception()) return;
+    if (!checkExtensionStartup()) return;
 
     var make = WAModal.make;
     var handle = WAModal.open({

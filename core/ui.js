@@ -6,7 +6,7 @@ This is a content script responsible for some UI.
 // Global variables
 var mutationObserver = null;
 let shownMenuTooltip;
-var interceptionFailed = false;
+let extensionStartupFailed = false;
 var isUIClassesWorking = true;
 const renderedMessages = new WeakMap();
 const messageSelector = '[data-testid^="conv-msg"]';
@@ -263,8 +263,8 @@ function initialize()
     applyDeletedLabel();
     pageStartup.then(async ready =>
     {
-        interceptionFailed = !ready;
-        if (!ready) checkInterception();
+        extensionStartupFailed = !ready;
+        if (!ready) checkExtensionStartup();
         else announceScheduledReceipts(receiptScheduler.list());
         const [options, rules] = await startupPreferences;
         if (options)
@@ -1783,22 +1783,28 @@ async function markMessageNodeDeviceIfPossible(messageNode, msgID, dataID)
     }
 }
 
-function checkInterception()
+function showExtensionError(kind)
 {
-    if (interceptionFailed)
-    {
-        WAModal.fire({
-            title: t("intercept.title"),
-            text: t("intercept.body"),
-            icon: "error",
-            width: 600,
-            confirmButtonText: t("common.ok"),
-        });
-        return false;
-    }
-
-    return true;
+    WAModal.fire({
+        title: t(kind + ".title"),
+        text: t(kind + ".body"),
+        icon: "error",
+        width: 600,
+        confirmButtonText: t("common.ok"),
+    });
 }
+
+function checkExtensionStartup()
+{
+    if (!extensionStartupFailed) return true;
+    showExtensionError("startup");
+    return false;
+}
+
+document.addEventListener("waIncognitoInterceptionFailed", async () =>
+{
+    if (await pageStartup) showExtensionError("intercept");
+}, { once: true });
 
 function updateUIClassNamesIfNeeded()
 {

@@ -91,7 +91,7 @@ const pageStartup = Promise.all([startupPreferences, ...pageScripts.map(injectSc
             document.removeEventListener("waIncognitoPageReady", onReady);
             document.removeEventListener("waIncognitoPreferencesApplied", onApplied);
         }
-        if (!ready || !options || !rules) throw new Error("Interception or preferences failed to initialize");
+        if (!ready || !options || !rules) throw new Error("Page scripts or preferences failed to initialize");
         return true;
     })
     .catch(error =>
