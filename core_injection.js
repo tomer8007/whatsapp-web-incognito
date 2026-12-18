@@ -75,28 +75,30 @@ function applyStartupPreferences(options, rules)
     document.dispatchEvent(new CustomEvent("onOptionsUpdate", { detail: JSON.stringify(options) }));
 }
 
-const pageStartup = Promise.all([startupPreferences, ...pageScripts.map(injectScript)])
-    .then(async ([[options, rules]]) =>
+async function startPage()
+{
+    const [preferences] = await Promise.all([startupPreferences, ...pageScripts.map(injectScript)]);
+    const [options, rules] = preferences;
+    let ready = false;
+    function onReady()
     {
-        let ready = false;
-        function onReady()
-        {
-            if (options && rules) applyStartupPreferences(options, rules);
-        }
-        function onApplied() { ready = true; }
-        document.addEventListener("waIncognitoPreferencesApplied", onApplied, { once: true });
-        document.addEventListener("waIncognitoPageReady", onReady, { once: true });
-        try { await injectScript("core/interception.js"); }
-        finally
-        {
-            document.removeEventListener("waIncognitoPageReady", onReady);
-            document.removeEventListener("waIncognitoPreferencesApplied", onApplied);
-        }
-        if (!ready || !options || !rules) throw new Error("Page scripts or preferences failed to initialize");
-        return true;
-    })
-    .catch(error =>
+        if (options && rules) applyStartupPreferences(options, rules);
+    }
+    function onApplied() { ready = true; }
+    document.addEventListener("waIncognitoPreferencesApplied", onApplied, { once: true });
+    document.addEventListener("waIncognitoPageReady", onReady, { once: true });
+    try { await injectScript("core/interception.js"); }
+    finally
     {
-        console.error("WAIncognito: Startup failed", error);
-        return false;
-    });
+        document.removeEventListener("waIncognitoPageReady", onReady);
+        document.removeEventListener("waIncognitoPreferencesApplied", onApplied);
+    }
+    if (!ready || !options || !rules) throw new Error("Page scripts or preferences failed to initialize");
+    return true;
+}
+
+const pageStartup = startPage().catch(error =>
+{
+    console.error("WAIncognito: Startup failed", error);
+    return false;
+});
