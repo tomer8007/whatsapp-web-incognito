@@ -302,15 +302,39 @@ mod tests {
         fs::write(path, serde_json::to_string(value).unwrap()).unwrap();
     }
 
+    /// The env var `config_base` reads on this platform, pointed into `root`.
+    /// Without this the tests only pass where the fixture happens to sit under
+    /// the variable the runner is compiled to read (they failed on Windows,
+    /// where `config_base` ignores `XDG_CONFIG_HOME`).
     fn env_for(root: &Path) -> HashMap<String, String> {
-        HashMap::from([(
-            "XDG_CONFIG_HOME".to_string(),
-            root.join("cfg").display().to_string(),
-        )])
+        HashMap::from([
+            (
+                "XDG_CONFIG_HOME".to_string(),
+                root.join("xdg").display().to_string(),
+            ),
+            (
+                "APPDATA".to_string(),
+                root.join("appdata").display().to_string(),
+            ),
+            ("HOME".to_string(), root.join("home").display().to_string()),
+        ])
+    }
+
+    /// Mirrors `config_base` so the fixture lands where the code looks.
+    fn config_home(root: &Path) -> PathBuf {
+        if cfg!(target_os = "windows") {
+            root.join("appdata")
+        } else if cfg!(target_os = "macos") {
+            root.join("home")
+                .join("Library")
+                .join("Application Support")
+        } else {
+            root.join("xdg")
+        }
     }
 
     fn electron_fixture(root: &Path) -> PathBuf {
-        let dir = root.join("cfg").join("WAIncognito");
+        let dir = config_home(root).join("WAIncognito");
         write(
             &dir.join("prefs.json"),
             &json!({ "version": 1, "prefs": { "readConfirmationsHook": false, "safetyDelay": 15 } }),
@@ -329,7 +353,7 @@ mod tests {
     #[test]
     fn imports_prefs_and_unions_maps_without_overwriting() {
         let root = temp_root("import");
-        electron_fixture(&root);
+        let src = electron_fixture(&root);
         let config = root.join("config");
         fs::create_dir_all(&config).unwrap();
 
@@ -357,9 +381,9 @@ mod tests {
         assert!(Path::new(marker["backup"].as_str().unwrap()).is_dir());
 
         // Source untouched and second run is a no-op.
-        let before = fs::read(root.join("cfg").join("WAIncognito").join("prefs.json")).unwrap();
+        let before = fs::read(src.join("prefs.json")).unwrap();
         run_with_env(&config, &env_for(&root));
-        let after = fs::read(root.join("cfg").join("WAIncognito").join("prefs.json")).unwrap();
+        let after = fs::read(src.join("prefs.json")).unwrap();
         assert_eq!(before, after);
     }
 
