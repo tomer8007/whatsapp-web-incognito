@@ -33,7 +33,6 @@ mod downloads;
 mod injection;
 mod ipc;
 mod memory;
-mod migration;
 mod prefs;
 mod request_policy;
 // Ported from the extension background worker; the Tauri shell has no caller yet, so
@@ -78,8 +77,6 @@ pub fn run() {
             if let Ok(data) = app.path().app_local_data_dir() {
                 let _ = std::fs::remove_dir_all(data.join("download-staging"));
             }
-            // Before the stores load: imported settings must be in effect for this run.
-            migration::run(&dir);
             let shell_state = state::AppState::load(&dir);
             let autostart_enabled = shell_state
                 .prefs

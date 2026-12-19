@@ -106,30 +106,6 @@ impl WhitelistStore {
         }
         Ok(self.get_all())
     }
-
-    /// One-shot import: add entries the store does not already have.
-    /// Returns (added, kept). Existing rules always win.
-    pub fn import_missing(&mut self, incoming: &Map<String, Value>) -> (usize, usize) {
-        let mut added = 0;
-        let mut kept = 0;
-        for (key, value) in incoming {
-            let jid = normalize_jid(key);
-            let Some(rule) = value.as_str() else { continue };
-            if jid.is_empty() || rule == "default" || !RULES.contains(&rule) {
-                continue;
-            }
-            if self.rules.contains_key(&jid) {
-                kept += 1;
-                continue;
-            }
-            self.rules.insert(jid, rule.to_string());
-            added += 1;
-        }
-        if added > 0 {
-            let _ = write_json_atomic(&self.file, &Value::Object(self.get_all()));
-        }
-        (added, kept)
-    }
 }
 
 // ---------------------------------------------------------------- notes
@@ -212,39 +188,6 @@ impl NotesStore {
         if let Err(e) = write_json_atomic(&self.file, &Value::Object(self.get_all())) {
             eprintln!("[notes] save failed: {e}");
         }
-    }
-
-    /// One-shot import: add entries the store does not already have.
-    /// Returns (added, kept, rejected). Existing notes always win.
-    pub fn import_missing(&mut self, incoming: &Map<String, Value>) -> (usize, usize, usize) {
-        let mut added = 0;
-        let mut kept = 0;
-        let mut rejected = 0;
-        for (key, value) in incoming {
-            let jid = normalize_jid(key);
-            let Some(note) = value.as_str() else {
-                rejected += 1;
-                continue;
-            };
-            if jid.is_empty() || note.is_empty() || note.len() > MAX_NOTE_BYTES {
-                rejected += 1;
-                continue;
-            }
-            if self.notes.contains_key(&jid) {
-                kept += 1;
-                continue;
-            }
-            if self.notes.len() >= MAX_NOTES {
-                rejected += 1;
-                continue;
-            }
-            self.notes.insert(jid, note.to_string());
-            added += 1;
-        }
-        if added > 0 {
-            self.persist();
-        }
-        (added, kept, rejected)
     }
 }
 
