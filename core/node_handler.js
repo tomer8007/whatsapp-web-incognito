@@ -133,7 +133,8 @@ NodeHandler.isSentNodeAllowed = function (node)
                 break;
         }
 
-        if (WAdebugMode) console.log("WAIncognito: Blocking", node);
+        console.log("WhatsIncognito: --- Blocking " + action.toUpperCase() + " action! ---");
+        console.log(node);
 
         return false;
     }
