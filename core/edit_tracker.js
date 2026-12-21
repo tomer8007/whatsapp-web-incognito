@@ -54,13 +54,18 @@ function editMessageModel(chat, targetId)
     catch { return null; }
 }
 
+function editModelHasTextBody(model)
+{
+    return model.type === "chat" && !model.isMedia && !model.mediaKey;
+}
+
 function editModelContents(model)
 {
     try
     {
         if (!model) return null;
-        if (typeof model.body == "string" && model.body !== "" && !model.isMedia) return { text: model.body, ts: model.t ? model.t * 1000 : null };
-        if (typeof model.caption == "string" && model.caption !== "") return { text: model.caption, ts: model.t ? model.t * 1000 : null };
+        const text = editModelHasTextBody(model) && typeof model.body === "string" && model.body !== "" ? model.body : model.caption;
+        if (typeof text === "string" && text !== "") return { text, ts: model.t ? model.t * 1000 : null };
     }
     catch (e) {}
     return null;
@@ -85,7 +90,7 @@ async function waitForBodyChange(chat, targetId, model, before)
 
     if (typeof model?.on === "function" && typeof model.off === "function")
     {
-        const event = model.isMedia ? "change:caption" : "change:body";
+        const event = editModelHasTextBody(model) ? "change:body" : "change:caption";
         let listener, timer;
         try
         {

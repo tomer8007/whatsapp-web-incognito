@@ -10,6 +10,33 @@ document.addEventListener('onMainUIReady', function (e)
     if (window.WAIncognitoOptions.removeForwardedTag === true) installForwardingHook();
 });
 
+function installUnreadCountHook(seen)
+{
+    const sendSeen = seen?.sendSeen;
+    if (typeof sendSeen !== "function") return;
+    try
+    {
+        seen.sendSeen = function (...args)
+        {
+            const chat = args[0]?.chat;
+            if (chat?.id && NodeHandler.settingsReady())
+            {
+                const jid = getJidOfChat(chat);
+                if (NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled) &&
+                    !(readReceiptExceptions.get(jid)?.expiresAt > Date.now()))
+                {
+                    // WhatsApp can clear the local badge before the outgoing receipt reaches the socket hook.
+                    if (chat.unreadCount || chat.pendingSeenCount)
+                        document.dispatchEvent(new CustomEvent("onReadConfirmationBlocked", { detail: jid }));
+                    return Promise.resolve(false);
+                }
+            }
+            return sendSeen.apply(this, args);
+        };
+    }
+    catch (error) { console.warn("WAIncognito: Could not install the unread count hook", error); }
+}
+
 let forwardingHookInstalled = false;
 function installForwardingHook()
 {
@@ -251,7 +278,7 @@ document.addEventListener('onDropdownOpened', function (e)
     {
         var name = props.chat.name;
         var formattedName = props.chat.contact.name;
-        var jid = getJidOfChat(chat);
+        var jid = getJidOfChat(props.chat);
         var lastMessageIndex = props.chat.lastReceivedKey.id;
         var unreadCount = props.chat.unreadCount;
         var isGroup = props.chat.isGroup;
@@ -628,8 +655,6 @@ function markChatAsBlocked(chat)
     // turn the unread counter of the chat to red
     //
 
-    var chatUnreadRead = chat.unreadCount;
-    
     function markUnreadCounter()
     {
         var blockedChatElem = findChatEntryElementForJID(chat.id);

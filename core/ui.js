@@ -10,6 +10,7 @@ let extensionStartupFailed = false;
 var isUIClassesWorking = true;
 const renderedMessages = new WeakMap();
 const messageSelector = '[data-testid^="conv-msg"]';
+const editMetaSelector = '[data-testid="msg-meta"]';
 const viewOnceButtonSelector = 'button[type="button"][data-tab]';
 let messagePanel, mainUI;
 let watchEdits = false;
@@ -209,7 +210,7 @@ const messageObserver = new MutationObserver(records =>
         {
             for (const node of record.addedNodes) scanMessageNodes(node);
         }
-        else if (record.attributeName === "data-id" || record.target.matches(messageSelector + ', [data-testid="msg-meta"]'))
+        else if (record.attributeName === "data-id" || record.target.matches(messageSelector + ", " + editMetaSelector))
             scanMessageNodes(record.target);
     }
 });
@@ -234,7 +235,13 @@ function observeMessages()
 
 function scanMessageNodes(node)
 {
-    if (node.nodeType !== 1 || !node.isConnected) return;
+    if (!node.isConnected) return;
+    if (node.nodeType !== Node.ELEMENT_NODE)
+    {
+        if (!watchEdits || node.nodeType !== Node.TEXT_NODE) return;
+        node = node.parentElement?.closest(editMetaSelector);
+        if (!node) return;
+    }
     if (node.matches(".incognito-edit-original, .incognito-edit-spacer, .device-type-image")) return;
     if (node.matches(messageSelector)) onNewMessageNodeAdded(node);
     if (node.childElementCount)
@@ -245,9 +252,10 @@ function scanMessageNodes(node)
         const id = bubble && renderedMessages.get(bubble);
         if (id && viewOnceControl(bubble) === node) restoreViewOnceMessageIfNeeded(bubble, messageIdFromDataId(id), id);
     }
-    if (watchEdits && node.matches('[data-testid="msg-meta"]'))
+    if (watchEdits)
     {
-        const bubble = node.closest(messageSelector);
+        const meta = node.closest(editMetaSelector) || node.querySelector(editMetaSelector);
+        const bubble = meta?.closest(messageSelector) || meta?.closest("[data-id]")?.querySelector(messageSelector);
         if (bubble) checkSavedEdit(bubble);
     }
 }
@@ -480,7 +488,7 @@ document.addEventListener('onMarkAsReadClick', function (e)
     var data = JSON.parse(e.detail);
     safeSendMessage({ name: "getOptions" }, function (options)
     {
-        if (options.readConfirmationsHook)
+        if (contactToggleFor(data.jid, "readReceipts", options.readConfirmationsHook))
         {
             if (contactToggleFor(data.jid, "showReadWarning", options.showReadWarning))
             {
@@ -538,13 +546,24 @@ function escapeHTML(text)
 // Edit history (core/edit_tracker.js): a small "Original" button next to WhatsApp's "Edited" label
 //
 const pendingEdits = new WeakMap();
+const editedLabels = new Set(["edited", "diedit", "editado", "modifié", "bearbeitet", "изменено", "düzenlendi", "تم التعديل", "संपादित", "編集済み", "已编辑", "已編輯"]);
 
 async function checkSavedEdit(node)
 {
     const holder = node.closest("[data-id]") || node;
     const dataID = holder.getAttribute("data-id") ?? undefined;
     const id = messageIdFromDataId(dataID) || node.getAttribute("data-testid")?.match(/^conv-msg-(.+)$/)?.[1];
-    if (!id || pendingEdits.get(node) === id || !contactToggleFor(chatJidOfMessageElement(node), "saveEdits", saveEdits)) return;
+    if (!id || !contactToggleFor(chatJidOfMessageElement(node), "saveEdits", saveEdits)) return;
+    const meta = holder.querySelector(editMetaSelector);
+    if (!meta || originalButtonsOf(meta).some(button => button.dataset.messageId === id)) return;
+    if (Array.from(meta.querySelectorAll(':scope > span[dir="auto"] > span:first-child:not(:last-child)')).some(label =>
+        !label.childElementCount && editedLabels.has(label.textContent.trim().toLowerCase()) &&
+        window.getComputedStyle(label).visibility === "visible"))
+    {
+        addOriginalButtonToMessage({ holder, id });
+        return;
+    }
+    if (pendingEdits.get(node) === id) return;
     pendingEdits.set(node, id);
     try
     {
@@ -657,12 +676,12 @@ function syncOriginalSpacer(holder)
 function addOriginalButtonToMessage(info)
 {
     if (!contactToggleFor(chatJidOfMessageElement(info.holder), "saveEdits", saveEdits)) return;
-    const meta = info.holder.querySelector('[data-testid="msg-meta"]');
+    const meta = info.holder.querySelector(editMetaSelector);
+    if (!meta) return;
     const existing = originalButtonsOf(info.holder);
     const button = existing.find(item => item.dataset.messageId === info.id) || makeOriginalButton(info.id);
     if (existing.length && (existing.length > 1 || existing[0] !== button)) keepOneOriginalButton(info.holder, button);
-    if (meta && button.parentNode !== meta) meta.insertBefore(button, meta.firstChild);
-    else if (!button.parentNode) info.holder.appendChild(button);
+    if (button.parentNode !== meta) meta.insertBefore(button, meta.firstChild);
     syncOriginalSpacer(info.holder);
 }
 
@@ -689,13 +708,14 @@ function showEditHistory(messageId)
     editHistoryResponses.waitFor(messageId, function(data)
     {
         var html;
-        if (!data.edits || data.edits.length == 0)
+        const versions = buildEditChain(data.edits);
+        if (versions.length === 0)
         {
             html = escapeHTML(t("edit.noData"));
         }
         else
         {
-            html = buildEditChain(data.edits).map(function(version)
+            html = versions.map(function(version)
             {
                 var label = version.current ? t("edit.versionCurrent", { n: version.n }) : (version.n == 1 ? t("edit.versionOriginal", { n: version.n }) : t("edit.version", { n: version.n }));
                 return "<div style='margin-bottom: 12px'><div style='font-weight: 500'>" + escapeHTML(label) + "</div>" +
