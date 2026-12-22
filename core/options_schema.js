@@ -11,7 +11,7 @@ var OPTIONS_SCHEMA = [
     { key: "readConfirmationsHook", type: "bool", default: true },
     { key: "showReadWarning", type: "bool", default: true },
     { key: "safetyDelay", type: "number", default: 0 },
-    { key: "saveDeletedMsgs", type: "bool", default: false },
+    { key: "saveDeletedMsgs", type: "bool", default: true },
     { key: "showDeviceTypes", type: "bool", default: true },
     { key: "autoReceiptOnReplay", type: "bool", default: true },
     { key: "allowStatusDownload", type: "bool", default: true },
@@ -19,7 +19,7 @@ var OPTIONS_SCHEMA = [
     { key: "toastOnDelete", type: "bool", default: false },
     { key: "toastOnEdit", type: "bool", default: false },
 
-    { key: "saveEdits", type: "bool", default: false },
+    { key: "saveEdits", type: "bool", default: true },
     { key: "deleteForEveryoneAnyTime", type: "bool", default: false },
     { key: "keepDisappearing", type: "bool", default: false },
     { key: "saveDeletedStatus", type: "bool", default: false },
