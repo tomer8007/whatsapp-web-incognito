@@ -80,6 +80,12 @@
 
 		return WSObject;
 	};
+	// Preserve the native WebSocket interface for callers and readyState checks.
+	hookedWebSocket.prototype = _WS.prototype;
+	hookedWebSocket.CONNECTING = _WS.CONNECTING;
+	hookedWebSocket.OPEN = _WS.OPEN;
+	hookedWebSocket.CLOSING = _WS.CLOSING;
+	hookedWebSocket.CLOSED = _WS.CLOSED;
 	Object.defineProperty(hookedWebSocket, hookKey, { value: wsHook });
 	window.WebSocket = hookedWebSocket;
 	window.wsHook = wsHook;

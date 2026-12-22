@@ -561,6 +561,7 @@ function markChatAsBlocked(chat)
     if (!chat.lastReceivedKey) return;
     if (chat.unreadCount == 0 && chat.pendingSeenCount == 0)
     {
+        // console.log("WAIncognito: Not marking chat " + getJidOfChat(chat) + " as blocked because unread count is 0");
         return;
     }
 
