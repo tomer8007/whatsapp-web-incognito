@@ -12,12 +12,12 @@ function isArchivedEditText(text)
 
 function buildEditChain(records)
 {
-    var sorted = (records || []).filter(function(r) { return r && typeof r.original == "string"; })
-                                .sort(function(a, b) { return a.ts - b.ts; });
+    var editsByTime = (records || []).filter(function(r) { return r && typeof r.original == "string"; })
+                                     .sort(function(a, b) { return a.ts - b.ts; });
     var versions = [];
     var lastText = null; // the newest version we know (the text after the previous edit)
 
-    sorted.forEach(function(record)
+    editsByTime.forEach(function(record)
     {
         var before = record.original;
         if (!isArchivedEditText(before))
