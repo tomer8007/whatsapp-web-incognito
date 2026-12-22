@@ -80,6 +80,12 @@ var wsHook = {};
 
 		return WSObject;
 	}
+	// preserve the native WebSocket interface: instanceof, prototype and readyState constants
+	WebSocket.prototype = _WS.prototype;
+	WebSocket.CONNECTING = _WS.CONNECTING;
+	WebSocket.OPEN = _WS.OPEN;
+	WebSocket.CLOSING = _WS.CLOSING;
+	WebSocket.CLOSED = _WS.CLOSED;
 })();
 
 // Mutable MessageEvent.
