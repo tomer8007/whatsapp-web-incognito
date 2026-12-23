@@ -61,6 +61,18 @@ NodeHandler.isBlockedForContact = function (jid, field, globalBlocked)
     }
 }
 
+NodeHandler.shouldBlockReadReceipt = function (jid, type)
+{
+    if (!NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled)) return false;
+    if (type === "played" && !isChatBlocked(jid) && !NodeHandler.isBlockedForContact(jid, "readReceipts", false)) return false;
+    if (readReceiptExceptions.get(jid)?.expiresAt > Date.now())
+    {
+        if (WAdebugMode) console.log("WAIncognito: Allowing read receipt to " + jid);
+        return false;
+    }
+    return true;
+}
+
 NodeHandler.isSentNodeAllowed = function (node)
 {
     var action = node.tag;
@@ -70,16 +82,13 @@ NodeHandler.isSentNodeAllowed = function (node)
     if (jid) jid = normalizeJID(jid.toString());
 
     // read receipts and typing can be overridden per contact (core/contact_rules.js). Online presence stays global.
-    var readBlocked = NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled);
     var typingBlocked = NodeHandler.isBlockedForContact(jid, "typing", typingUpdatesHookEnabled);
-    var explicitReadBlock = NodeHandler.isBlockedForContact(jid, "readReceipts", false);
+    var receiptType = action === "read" ? "read" : data.type;
+    var isReadReceipt = action === "read" || (action === "receipt" &&
+        (receiptType === "read" || receiptType === "read-self" || receiptType === "played"));
 
     var shouldBlock = 
-        (readBlocked && action === "read") ||
-        (readBlocked && action == "receipt" && data["type"] == "read") ||
-        (readBlocked && action == "receipt" && data["type"] == "read-self") ||
-        (readBlocked && action == "receipt" && data["type"] === "played" && (isChatBlocked(jid) || explicitReadBlock)) ||
-
+        (isReadReceipt && NodeHandler.shouldBlockReadReceipt(jid, receiptType)) ||
         (onlineUpdatesHookEnabled && action === "presence" && data["type"] === "available") ||
         (typingBlocked && action == "presence" && data["type"] == "composing") ||
         (typingBlocked && action == "chatstate" && node.content[0].tag == "composing");
@@ -91,20 +100,10 @@ NodeHandler.isSentNodeAllowed = function (node)
             case "read":
             case "receipt":
 
-                if (readReceiptExceptions.get(jid)?.expiresAt > Date.now())
-                {
-                    // The user explicitly allowed sending a read receipt to this chat.
-                    if (WAdebugMode) console.log("WAIncognito: Allowing read receipt to " + jid);
-                    return true;
-                }
-                else
-                {
-                    // We do not allow sending this read receipt.
-                    // invoke the callback and fake a failure response from server
-                    document.dispatchEvent(new CustomEvent('onReadConfirmationBlocked', { detail: jid }));
+                document.dispatchEvent(new CustomEvent('onReadConfirmationBlocked', { detail: jid }));
 
-                    // TODO: Is the unsent message problem due to blocking read-self?
-                    // why there are read receipts we need to block after sending a message to a lot of people?
+                // TODO: Is the unsent message problem due to blocking read-self?
+                // why there are read receipts we need to block after sending a message to a lot of people?
                 setTimeout(function()
                 {
                     if (window.WhatsAppAPI && WhatsAppAPI.Communication)
@@ -124,7 +123,6 @@ NodeHandler.isSentNodeAllowed = function (node)
 
                 }, 200);
 
-                }
                 break;
 
             case "presence":

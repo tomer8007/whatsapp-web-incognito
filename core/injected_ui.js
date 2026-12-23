@@ -22,10 +22,9 @@ function installUnreadCountHook(seen)
             if (chat?.id && NodeHandler.settingsReady())
             {
                 const jid = getJidOfChat(chat);
-                if (NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled) &&
-                    !(readReceiptExceptions.get(jid)?.expiresAt > Date.now()))
+                if (NodeHandler.shouldBlockReadReceipt(jid))
                 {
-                    // WhatsApp can clear the local badge before the outgoing receipt reaches the socket hook.
+                    console.log("WAIncognito: Blocked automatic read receipt for " + jid);
                     if (chat.unreadCount || chat.pendingSeenCount)
                         document.dispatchEvent(new CustomEvent("onReadConfirmationBlocked", { detail: jid }));
                     return Promise.resolve(false);
