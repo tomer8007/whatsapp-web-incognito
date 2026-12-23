@@ -8,7 +8,8 @@ var mutationObserver = null;
 let shownMenuTooltip;
 let extensionStartupFailed = false;
 var isUIClassesWorking = true;
-const renderedMessages = new WeakMap();
+// Skip duplicate render work and refresh labels when WhatsApp reuses a node for a different message.
+const lastRenderedDataIDByNode = new WeakMap();
 const messageSelector = '[data-testid^="conv-msg"]';
 const editMetaSelector = '[data-testid="msg-meta"]';
 const viewOnceButtonSelector = 'button[type="button"][data-tab]';
@@ -249,7 +250,7 @@ function scanMessageNodes(node)
     if (node.matches("a[href], " + viewOnceButtonSelector))
     {
         const bubble = node.closest(messageSelector);
-        const id = bubble && renderedMessages.get(bubble);
+        const id = bubble && lastRenderedDataIDByNode.get(bubble);
         if (id && viewOnceControl(bubble) === node) restoreViewOnceMessageIfNeeded(bubble, messageIdFromDataId(id), id);
     }
     if (watchEdits)
@@ -548,6 +549,19 @@ function escapeHTML(text)
 const pendingEdits = new WeakMap();
 const editedLabels = new Set(["edited", "diedit", "editado", "modifié", "bearbeitet", "изменено", "düzenlendi", "تم التعديل", "संपादित", "編集済み", "已编辑", "已編輯"]);
 
+// Check the DOM because WhatsApp can drop the button when it renders the row again.
+function hasOriginalButton(meta, messageId)
+{
+    return originalButtonsOf(meta).some(button => button.dataset.messageId === messageId);
+}
+
+function hasVisibleEditedLabel(meta)
+{
+    return Array.from(meta.querySelectorAll(':scope > span[dir="auto"] > span:first-child:not(:last-child)')).some(label =>
+        !label.childElementCount && editedLabels.has(label.textContent.trim().toLowerCase()) &&
+        window.getComputedStyle(label).visibility === "visible");
+}
+
 async function checkSavedEdit(node)
 {
     const holder = node.closest("[data-id]") || node;
@@ -555,10 +569,8 @@ async function checkSavedEdit(node)
     const id = messageIdFromDataId(dataID) || node.getAttribute("data-testid")?.match(/^conv-msg-(.+)$/)?.[1];
     if (!id || !contactToggleFor(chatJidOfMessageElement(node), "saveEdits", saveEdits)) return;
     const meta = holder.querySelector(editMetaSelector);
-    if (!meta || originalButtonsOf(meta).some(button => button.dataset.messageId === id)) return;
-    if (Array.from(meta.querySelectorAll(':scope > span[dir="auto"] > span:first-child:not(:last-child)')).some(label =>
-        !label.childElementCount && editedLabels.has(label.textContent.trim().toLowerCase()) &&
-        window.getComputedStyle(label).visibility === "visible"))
+    if (!meta || hasOriginalButton(meta, id)) return;
+    if (hasVisibleEditedLabel(meta))
     {
         addOriginalButtonToMessage({ holder, id });
         return;
@@ -568,14 +580,14 @@ async function checkSavedEdit(node)
     try
     {
         const db = await openMessageArchive("deletedMsgs");
-        if (!isCurrentMessageNode(node, dataID)) return;
+        if (!messageNodeHasDataID(node, dataID)) return;
         const request = archiveRead(db).objectStore("edits").index("targetId_index").getKey(id);
         const key = await new Promise((resolve, reject) =>
         {
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
         });
-        if (key != null && watchEdits && isCurrentMessageNode(node, dataID)
+        if (key != null && watchEdits && messageNodeHasDataID(node, dataID)
             && (dataID || node.getAttribute("data-testid") === "conv-msg-" + id))
             addOriginalButtonToMessage({ holder, id });
     }
@@ -598,6 +610,7 @@ function makeOriginalButton(messageId)
     return button;
 }
 
+// Search the full row when adding a button so either edit-detection path can reuse it and remove duplicates.
 function originalButtonsOf(holder)
 {
     return holder && holder.querySelectorAll ? Array.from(holder.querySelectorAll(".incognito-edit-original")) : [];
@@ -687,13 +700,13 @@ function addOriginalButtonToMessage(info)
 
 document.addEventListener("waIncognitoEdited", function(e)
 {
-    var data = JSON.parse(e.detail);
-    if (!data.targetId) return;
+    const { editedMessageID } = JSON.parse(e.detail);
+    if (!editedMessageID) return;
     if (watchEdits && messagePanel)
     {
         for (const row of messagePanel.querySelectorAll("[data-id]"))
-            if (messageIdFromDataId(row.getAttribute("data-id")) === data.targetId)
-                addOriginalButtonToMessage({ holder: row, id: data.targetId });
+            if (messageIdFromDataId(row.getAttribute("data-id")) === editedMessageID)
+                addOriginalButtonToMessage({ holder: row, id: editedMessageID });
     }
 });
 
@@ -1412,7 +1425,7 @@ function onNewMessageNodeAdded(messageNode)
 {
     const wrapper = messageNode.closest("[data-id]");
     const dataID = wrapper?.getAttribute("data-id");
-    const previousID = renderedMessages.get(messageNode);
+    const previousID = lastRenderedDataIDByNode.get(messageNode);
     if (!dataID)
     {
         if (watchEdits) checkSavedEdit(messageNode);
@@ -1430,7 +1443,7 @@ function onNewMessageNodeAdded(messageNode)
         wrapper.querySelector(".incognito-edit-spacer")?.remove();
     }
 
-    renderedMessages.set(messageNode, dataID);
+    lastRenderedDataIDByNode.set(messageNode, dataID);
     if (watchEdits) checkSavedEdit(messageNode);
     if (viewOnceControl(messageNode)) restoreViewOnceMessageIfNeeded(messageNode, msgID, dataID);
     restoreDeletedMessageIfNeeded(messageNode, msgID, dataID);
@@ -1442,7 +1455,7 @@ function messageIdFromDataId(dataID)
     return dataID?.includes("_") ? dataID.split("_")[2] : dataID;
 }
 
-function isCurrentMessageNode(messageNode, dataID)
+function messageNodeHasDataID(messageNode, dataID)
 {
     return messageNode.isConnected && messageNode.closest("[data-id]")?.getAttribute("data-id") === dataID;
 }
@@ -1470,11 +1483,11 @@ async function restoreViewOnceMessageIfNeeded(messageNode, msgID, dataID)
     try
     {
         const db = await openMessageArchive("viewOnce");
-        if (!isCurrentMessageNode(messageNode, dataID)) return;
+        if (!messageNodeHasDataID(messageNode, dataID)) return;
         const request = db.transaction("msgs", "readonly").objectStore("msgs").get(msgID);
         request.onsuccess = () =>
         {
-            if (request.result && isCurrentMessageNode(messageNode, dataID))
+            if (request.result && messageNodeHasDataID(messageNode, dataID))
                 renderViewOnceMessage(messageNode, request.result);
         };
         request.onerror = () => console.error("WAIncognito: Could not read view-once archive", request.error);
@@ -1555,9 +1568,9 @@ function archiveRead(db)
 async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
 {
     await pageStartup;
-    if (!isCurrentMessageNode(messageNode, dataID)) return;
+    if (!messageNodeHasDataID(messageNode, dataID)) return;
 
-    const shouldRestore = isRevokedMessage(dataID);
+    const shouldRestore = isRevokedMessageByDataId(dataID);
     if (!shouldRestore && !contactToggleFor(chatJidOfMessageElement(messageNode), "markDeleted", true)) return;
     const wasRevokeBlocked = !document.dispatchEvent(new CustomEvent("checkBlockedRevoke", { detail: JSON.stringify({ messageID: msgID }), cancelable: true }));
     if (wasRevokeBlocked)
@@ -1568,7 +1581,7 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
     try
     {
         const db = await openMessageArchive("deletedMsgs");
-        if (!isCurrentMessageNode(messageNode, dataID)) return;
+        if (!messageNodeHasDataID(messageNode, dataID)) return;
 
         const store = archiveRead(db).objectStore("msgs");
         const originals = store.index("originalID_index");
@@ -1578,7 +1591,7 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
             const key = originals.getKey(msgID);
             key.onsuccess = () =>
             {
-                if (key.result != null && isCurrentMessageNode(messageNode, dataID)) markMessageDeleted(messageNode);
+                if (key.result != null && messageNodeHasDataID(messageNode, dataID)) markMessageDeleted(messageNode);
             };
             return;
         }
@@ -1586,12 +1599,12 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
         const request = store.get(msgID);
         request.onsuccess = () =>
         {
-            if (!isCurrentMessageNode(messageNode, dataID)) return;
+            if (!messageNodeHasDataID(messageNode, dataID)) return;
             if (request.result != null) return renderDeletedMessage(messageNode, request.result, dataID);
             const original = originals.get(msgID);
             original.onsuccess = () =>
             {
-                if (isCurrentMessageNode(messageNode, dataID)) renderDeletedMessage(messageNode, original.result, dataID);
+                if (messageNodeHasDataID(messageNode, dataID)) renderDeletedMessage(messageNode, original.result, dataID);
             };
         };
     }
@@ -1601,7 +1614,7 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
     }
 }
 
-function isRevokedMessage(dataID)
+function isRevokedMessageByDataId(dataID)
 {
     return !document.dispatchEvent(new CustomEvent("checkRevokedMessage", { detail: JSON.stringify({ dataID }), cancelable: true }));
 }
@@ -1609,7 +1622,7 @@ function isRevokedMessage(dataID)
 function renderDeletedMessage(messageNode, messageData, dataID)
 {
     if (messageData) markMessageDeleted(messageNode);
-    if (!isRevokedMessage(dataID)) return;
+    if (!isRevokedMessageByDataId(dataID)) return;
 
     const messageSubElement = messageNode.getElementsByClassName(UIClassNames.CHAT_MESSAGE_INNER_TEXT_DIV)[0];
     if (!messageSubElement) return;
@@ -1748,6 +1761,7 @@ const deviceIconTemplates = new Map();
 
 async function markMessageNodeDeviceIfPossible(messageNode, msgID, dataID)
 {
+    // TODO: Find a reliable outgoing marker for layouts that expose neither the true_ prefix nor .message-out.
     if (dataID.startsWith("true_") || messageNode.closest(".message-out")) return;
 
     let deviceType;
@@ -1782,7 +1796,7 @@ async function markMessageNodeDeviceIfPossible(messageNode, msgID, dataID)
             deviceIconTemplates.set(deviceType, template);
         }
         const template = await deviceIconTemplates.get(deviceType);
-        if (!isCurrentMessageNode(messageNode, dataID)) return;
+        if (!messageNodeHasDataID(messageNode, dataID)) return;
 
         const target = messageNode.closest("[data-id]").firstElementChild || messageNode;
         if (target.querySelector(".device-type-image")) return;
@@ -1803,27 +1817,29 @@ async function markMessageNodeDeviceIfPossible(messageNode, msgID, dataID)
     }
 }
 
-function showExtensionError(kind)
+function checkExtensionStartup()
 {
+    if (!extensionStartupFailed) return true;
     WAModal.fire({
-        title: t(kind + ".title"),
-        text: t(kind + ".body"),
+        title: t("startup.title"),
+        text: t("startup.body"),
         icon: "error",
         width: 600,
         confirmButtonText: t("common.ok"),
     });
-}
-
-function checkExtensionStartup()
-{
-    if (!extensionStartupFailed) return true;
-    showExtensionError("startup");
     return false;
 }
 
-document.addEventListener("waIncognitoInterceptionFailed", async () =>
+document.addEventListener("waIncognitoInterceptionFailed", async function showInterceptionError()
 {
-    if (await pageStartup) showExtensionError("intercept");
+    if (!(await pageStartup)) return;
+    WAModal.fire({
+        title: t("intercept.title"),
+        text: t("intercept.body"),
+        icon: "error",
+        width: 600,
+        confirmButtonText: t("common.ok"),
+    });
 }, { once: true });
 
 function updateUIClassNamesIfNeeded()

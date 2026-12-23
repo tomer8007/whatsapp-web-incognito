@@ -1,3 +1,8 @@
+//
+// Adds download controls and the "Deleted by sender" label to the active status viewer.
+// "Download all" loads status_bulk.js in the page world and saves the files it hands back.
+//
+
 Diagnostics.register("status", "hook", "download-all-button", function() { return document.getElementsByClassName("download-all-button-incognito").length; });
 Diagnostics.register("status", "selector", "status-viewer", function() { return document.querySelectorAll("[data-animate-status-viewer]").length; });
 
@@ -332,6 +337,8 @@ document.addEventListener("onOptionsUpdate", function (event)
     saveDeletedMsgs = options?.saveDeletedMsgs ?? saveDeletedMsgs;
     saveDeletedStatus = options?.saveDeletedStatus ?? saveDeletedStatus;
     const markDeleted = saveDeletedMsgs || saveDeletedStatus;
+
+    // Skip updating the viewer when its download and deleted-label settings stay the same.
     if (download === allowStatusDownload && markDeleted === markDeletedStatuses) return;
 
     const wasWatching = allowStatusDownload || markDeletedStatuses;

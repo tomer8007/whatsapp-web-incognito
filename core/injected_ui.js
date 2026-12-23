@@ -350,6 +350,7 @@ document.addEventListener("sendReadConfirmationForJid", async function(e)
     document.dispatchEvent(new CustomEvent('sendReadConfirmation', { detail: JSON.stringify(payload) }));
 });
 
+// Cancel the event if we blocked this message's deletion in this tab, so the UI can mark it before consulting the archive.
 document.addEventListener("checkBlockedRevoke", function(event)
 {
     if (typeof event.detail !== "string" || typeof blockedRevokedIds === "undefined") return;

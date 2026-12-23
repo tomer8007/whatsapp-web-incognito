@@ -581,7 +581,7 @@ MultiDevice.looksLikeHandshakePacket = function(payload)
 
     if (payload.byteLength < 8)
     {
-        if (window.WAdebugMode) console.log("WAIncognito: got small packet", payload);
+        console.log("WAIncognito: got small packet", payload);
         return true;
     }
 

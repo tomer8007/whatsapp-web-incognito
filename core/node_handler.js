@@ -29,7 +29,7 @@ NodeHandler.interceptOutgoingNode = async function (node)
 // An "onOff" per-contact setting (core/contact_rules.js): the contact's choice, else the global value.
 NodeHandler.contactToggle = function (jid, field, globalValue)
 {
-    if (typeof hasContactRules !== "undefined" && !hasContactRules) return globalValue;
+    if (!hasContactRules) return globalValue;
     if (!jid || typeof resolveToggle != "function") return globalValue;
     try { return resolveToggle(contactRules, jidCandidates(jid, lidPnMap), field, globalValue); }
     catch (exception) { return globalValue; }
@@ -39,7 +39,7 @@ NodeHandler.contactToggle = function (jid, field, globalValue)
 NodeHandler.optionsFor = function (jid)
 {
     var options = window.WAIncognitoOptions || {};
-    if (typeof hasContactRules !== "undefined" && !hasContactRules) return options;
+    if (!hasContactRules) return options;
     if (!jid || typeof contactOptionsFor != "function") return options;
     try { return contactOptionsFor(jid, options, contactRules, lidPnMap); }
     catch (exception) { return options; }
@@ -49,7 +49,7 @@ NodeHandler.optionsFor = function (jid)
 NodeHandler.isBlockedForContact = function (jid, field, globalBlocked)
 {
     // an empty JID, or one without a user part ("s.whatsapp.net", "call"), has no contact rules: no lookups at all
-    if (typeof hasContactRules !== "undefined" && !hasContactRules) return globalBlocked;
+    if (!hasContactRules) return globalBlocked;
     if (!jid || typeof resolveRule != "function" || jidParts(jid) == null) return globalBlocked;
     try
     {
@@ -259,7 +259,7 @@ NodeHandler.onReceivedMessageNode = async function(messageNode)
     // check for device type
     var looksLikePhone = participant.includes(":0@") || !participant.includes(":");
     var deviceType = looksLikePhone ? "phone" : "computer";
-    if (messageId && NodeHandler.contactToggle(remoteJid.toString(), "showDeviceTypes", showDeviceTypesEnabled))
+    if (messageId)
     {
         deviceTypesPerMessage.set(messageId, deviceType);
         if (deviceTypesPerMessage.size > 10000) deviceTypesPerMessage.delete(deviceTypesPerMessage.keys().next().value);
@@ -269,19 +269,27 @@ NodeHandler.onReceivedMessageNode = async function(messageNode)
     const e2eMessages = await MultiDevice.decryptE2EMessagesFromMessageNode(messageNode);
     for (const { message, encryptedNode } of e2eMessages)
     {
-        if (!await NodeHandler.onReceivedE2EMessage(messageNode, message))
+        const isE2EMessageAllowed = await NodeHandler.onReceivedE2EMessage(messageNode, message);
+        if (!isE2EMessageAllowed)
             blockedNodes.add(encryptedNode);
     }
 
-    if (WAdebugMode && e2eMessages.length)
+    if (WAdebugMode && e2eMessages.length > 0)
     {
         console.log("Got messages:");
         console.log(e2eMessages.map(entry => entry.message));
     }
-    if (!blockedNodes.size) return [true, messageNode];
+    if (blockedNodes.size > 0)
+    {
+        console.log("WAIncognito: Blocking incoming REVOKE message node.");
 
-    if (WAdebugMode) console.log("WAIncognito: Blocking incoming REVOKE message node.");
-    return [false, { ...messageNode, content: messageNode.content.filter(node => !blockedNodes.has(node)) }];
+        // Remove blocked "enc" sub-nodes so WhatsApp only processes the remaining ones.
+        const isAllowed = false;
+        const modifiedMessageNode = { ...messageNode, content: messageNode.content.filter(node => !blockedNodes.has(node)) };
+        return [isAllowed, modifiedMessageNode];
+    }
+
+    return [true, messageNode];
 }
 
 NodeHandler.onReceivedE2EMessage = async function(messageNode, e2eMessage)
@@ -395,7 +403,7 @@ NodeHandler.trackEdits = function(e2eMessage, messageId, remoteJid, options)
 
 // An edit was detected. Always notifies (toast); keeps the original when it is known: from the 20-minute cache, or else from
 // WhatsApp's own message model (chat.msgs), which still holds the old body at this point.
-// Versions we already stored per message id (to drop duplicate packets of the same edit)
+// Recent pre-edit text by message ID, used to skip duplicate edit packets.
 NodeHandler.lastEditBefore = new Map();
 var EDIT_DUPLICATE_WINDOW_MS = 5000;
 
@@ -436,11 +444,12 @@ NodeHandler.processEdit = async function(edit, remoteJid, options)
                    newText: newText, ts: ts, originalTs: original.ts, chatJid: remoteJid };
         saveArchiveRecord(record, "edits").then(saved =>
         {
-            if (saved) document.dispatchEvent(new CustomEvent("waIncognitoEdited", { detail: JSON.stringify({ targetId: edit.targetId }) }));
+            if (saved) document.dispatchEvent(new CustomEvent("waIncognitoEdited", { detail: JSON.stringify({ editedMessageID: edit.targetId }) }));
         }).catch(function() { console.warn("WAIncognito: could not save the original of an edited message"); });
     }
     if (original)
     {
+        // Reinsert at the end so cleanup can stop at the first unexpired entry.
         NodeHandler.lastEditBefore.delete(edit.targetId);
         NodeHandler.lastEditBefore.set(edit.targetId, { text: original.text, ts });
         for (const [id, entry] of NodeHandler.lastEditBefore)

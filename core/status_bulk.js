@@ -1,3 +1,8 @@
+//
+// Bulk status downloads run in the page world. status_download.js asks with getStatusMediaForContact.
+// onStatusMediaItem sends one temporary Blob URL at a time, and onStatusMediaDone reports the result.
+//
+
 var STATUS_EXTENSIONS = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
                           "video/mp4": "mp4", "video/3gpp": "3gp", "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a" };
 
