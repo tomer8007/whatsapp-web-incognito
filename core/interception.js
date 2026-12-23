@@ -15,9 +15,9 @@ var autoReceiptOnReplay = true;
 
 var STATUS_BROADCAST_JID = "status@broadcast";
 
-let hasDecodedStanza = false;
-let isInterceptionWorking = false;
-let interceptionWarningTimer;
+var hasDecodedStanza = false;
+var isInterceptionWorking = false;
+var interceptionWarningTimer;
 var readReceiptExceptions = new Map();
 var blockedChats = new Map();
 var deviceTypesPerMessage = new Map();
@@ -65,19 +65,19 @@ wsHook.before = function (originalData, url)
         if (!(originalData instanceof ArrayBuffer || originalData instanceof Uint8Array)) return originalData;
 
         // encrytped binary payload
-        var decryptedNodes = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ false);
-        if (decryptedNodes == null) return originalData;
+        var decryptedFrames = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ false);
+        if (decryptedFrames == null) return originalData;
 
-        for (var i = 0; i < decryptedNodes.length; i++)
+        for (var i = 0; i < decryptedFrames.length; i++)
         {
-            var decryptedFrameInfo = decryptedNodes[i];
+            var decryptedFrameInfo = decryptedFrames[i];
             var decryptedFrame = decryptedFrameInfo.frame;
             var counter = decryptedFrameInfo.counter;
 
             var realNode = await decodeAndCheckStanza(decryptedFrame, false);
             
             var [, manipulatedNode] = await NodeHandler.interceptOutgoingNode(realNode);
-            decryptedNodes[i] = {node: manipulatedNode, counter: counter};
+            decryptedFrames[i] = {node: manipulatedNode, counter: counter};
 
             if (WAdebugMode || WAPassthroughWithDebug)
             {
@@ -86,9 +86,9 @@ wsHook.before = function (originalData, url)
             }
         }
 
-        const packedNode = await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, false);
+        const packedNode = await MultiDevice.encryptAndPackNodesForSending(decryptedFrames, false);
 
-        if (!isInterceptionWorking && decryptedNodes.length)
+        if (!isInterceptionWorking && decryptedFrames.length)
         {
             isInterceptionWorking = true;
             console.log("WhatsIncognito: Interception is working.");
@@ -102,7 +102,7 @@ wsHook.before = function (originalData, url)
         if (typeof(exception) == "string" && exception.includes("counter"))
         {
             warnIfInterceptionDoesNotRecover();
-            if (WAdebugMode) console.log(exception);
+            console.log(exception);
             return originalData;
         }
         if (isWhatsAppAPINotReady(exception))
@@ -137,13 +137,13 @@ wsHook.after = function (messageEvent, url)
 
         if (!(originalData instanceof ArrayBuffer || originalData instanceof Uint8Array)) return messageEvent;
 
-        var decryptedNodes = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ true);
-        if (decryptedNodes == null) return messageEvent;
+        var decryptedFrames = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ true);
+        if (decryptedFrames == null) return messageEvent;
 
         var didBlockNode = false;
-        for (var i = 0; i < decryptedNodes.length; i++)
+        for (var i = 0; i < decryptedFrames.length; i++)
         {
-            var decryptedFrameInfo = decryptedNodes[i];
+            var decryptedFrameInfo = decryptedFrames[i];
             var decryptedFrame = decryptedFrameInfo.frame;
             var counter = decryptedFrameInfo.counter;
 
@@ -163,10 +163,10 @@ wsHook.after = function (messageEvent, url)
                 didBlockNode = true;
             }
 
-            decryptedNodes[i] = {node: manipulatedNode, counter: counter};
+            decryptedFrames[i] = {node: manipulatedNode, counter: counter};
         }
 
-        if (didBlockNode) messageEvent.data = await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, true);
+        if (didBlockNode) messageEvent.data = await MultiDevice.encryptAndPackNodesForSending(decryptedFrames, true);
 
         return messageEvent;
     }
@@ -176,7 +176,7 @@ wsHook.after = function (messageEvent, url)
         if (typeof(exception) == "string" && exception.includes("counter"))
         {
             warnIfInterceptionDoesNotRecover();
-            if (WAdebugMode) console.log(exception);
+            console.log(exception);
             return messageEvent;
         }
         if (isWhatsAppAPINotReady(exception))

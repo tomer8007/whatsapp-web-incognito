@@ -733,7 +733,7 @@ function getUnreadMarkerElement(parentElement = null)
 }
 
 setTimeout(function() {
-    if (!window.WAdebugMode || !window.onerror) return;
+    if (!window.onerror) return;
 
     // WhatsApp hooks window.onerror.
     // This makes extension-related errors not printed out,
