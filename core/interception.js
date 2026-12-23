@@ -167,7 +167,8 @@ wsHook.after = function (messageEvent, url)
             decryptedFrames[i] = {node: manipulatedNode, counter: counter};
         }
 
-        if (didBlockNode) messageEvent.data = await MultiDevice.encryptAndPackNodesForSending(decryptedFrames, true);
+        const packedNode = await MultiDevice.encryptAndPackNodesForSending(decryptedFrames, true);
+        if (didBlockNode) messageEvent.data = packedNode;
 
         return messageEvent;
     }
