@@ -4,34 +4,35 @@
 //
 function createResponseRouter(target, responseEventName, timeoutMs)
 {
-    var pending = new Map(); // messageID -> array of callbacks
+    var pending = new Map(); // messageID -> array of { callback, timer }
 
-    function forget(messageID, callback)
+    function forget(messageID, callbackEntry)
     {
-        var callbacks = pending.get(messageID);
-        if (!callbacks) return;
-        var index = callbacks.indexOf(callback);
-        if (index > -1) callbacks.splice(index, 1);
-        if (callbacks.length == 0) pending.delete(messageID);
+        var callbackEntries = pending.get(messageID);
+        if (!callbackEntries) return;
+        var index = callbackEntries.indexOf(callbackEntry);
+        if (index > -1) callbackEntries.splice(index, 1);
+        if (callbackEntries.length == 0) pending.delete(messageID);
     }
 
     target.addEventListener(responseEventName, function(e)
     {
         var data = JSON.parse(e.detail);
-        var callbacks = pending.get(data.messageID);
-        if (!callbacks) return;
+        var callbackEntries = pending.get(data.messageID);
+        if (!callbackEntries) return;
         pending.delete(data.messageID);
-        callbacks.forEach(function(callback) { callback(data); });
+        callbackEntries.forEach(function(callbackEntry) { clearTimeout(callbackEntry.timer); callbackEntry.callback(data); });
     });
 
     return {
         waitFor: function(messageID, callback)
         {
-            if (pending.has(messageID)) pending.get(messageID).push(callback);
-            else pending.set(messageID, [callback]);
+            const callbackEntry = { callback };
+            if (pending.has(messageID)) pending.get(messageID).push(callbackEntry);
+            else pending.set(messageID, [callbackEntry]);
 
-            // the responder may never answer (e.g. the deleted messages DB is not open yet)
-            setTimeout(function() { forget(messageID, callback); }, timeoutMs);
+            // Expire the callback if the page never replies.
+            callbackEntry.timer = setTimeout(() => forget(messageID, callbackEntry), timeoutMs);
         },
         pendingCount: function() { return pending.size; }
     };

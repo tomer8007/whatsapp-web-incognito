@@ -376,7 +376,6 @@ if (typeof document !== "undefined" && document.addEventListener)
     });
 }
 
-try { ensureStickerHook(); } catch (e) { /* retried when armed */ }
 
 if (typeof Diagnostics !== "undefined")
 {
