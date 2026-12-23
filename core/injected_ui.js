@@ -69,6 +69,7 @@ function installForwardingHook()
 // When an "out" animation ends, waIncognitoAnimationDone lets the isolated world remove the element (it also has a timeout).
 //
 var WAM_EASING = [.1, .82, .25, 1];
+var WAM_DURATION_MS = 270;
 
 function wamAnimationTarget(e)
 {
@@ -96,13 +97,13 @@ function wamAnimate(e, opening, isDialog)
             // the same style as master's options menu: opacity only (the bundled Velocity 2 does not apply "scale" anyway)
             var dialog = element.querySelector(".wam-dialog");
             var to = opening ? { opacity: [1, 0] } : { opacity: [0, 1] };
-            if (dialog) Velocity(dialog, to, { duration: 140, easing: WAM_EASING });
-            Velocity(element, to, opening ? { duration: 140, easing: WAM_EASING } : { duration: 140, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
+            if (dialog) Velocity(dialog, to, { duration: WAM_DURATION_MS, easing: WAM_EASING });
+            Velocity(element, to, opening ? { duration: WAM_DURATION_MS, easing: WAM_EASING } : { duration: WAM_DURATION_MS, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
         }
         else
         {
             Velocity(element, opening ? { scale: [1, 0], opacity: [1, 0] } : { scale: [0, 1], opacity: [0, 1] },
-                     opening ? { duration: 140, easing: WAM_EASING } : { duration: 140, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
+                     opening ? { duration: WAM_DURATION_MS, easing: WAM_EASING } : { duration: WAM_DURATION_MS, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
         }
     }
     catch (exception)

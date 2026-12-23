@@ -88,7 +88,7 @@ I18N_DICT["en"] = {
     "diag.report": "WAIncognito diagnostics: {ok} ok, {missing} missing, {unseen} unseen",
     "diag.rerun": "Check again",
     "diag.status": "Status",
-    "edit.noData": "The original version is unavailable.",
+    "edit.noData": "The original was not captured.",
     "edit.original": "Original",
     "edit.originalHint": "See the original before the edit",
     "edit.replacedAt": "Replaced on {time}",
