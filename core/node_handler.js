@@ -70,21 +70,16 @@ NodeHandler.isSentNodeAllowed = function (node)
     if (jid) jid = normalizeJID(jid.toString());
 
     // read receipts and typing can be overridden per contact (core/contact_rules.js). Online presence stays global.
+    var readBlocked = NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled);
     var typingBlocked = NodeHandler.isBlockedForContact(jid, "typing", typingUpdatesHookEnabled);
-    var receiptType = action === "read" ? "read" : data.type;
-    var isReadReceipt = action === "read" || (action === "receipt" &&
-        (receiptType === "read" || receiptType === "read-self" || receiptType === "played"));
-    var blockReadReceipt = isReadReceipt && NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled) &&
-        (receiptType !== "played" || isChatBlocked(jid) || NodeHandler.isBlockedForContact(jid, "readReceipts", false));
-
-    if (blockReadReceipt && readReceiptExceptions.get(jid)?.expiresAt > Date.now())
-    {
-        if (WAdebugMode) console.log("WAIncognito: Allowing read receipt to " + jid);
-        return true;
-    }
+    var explicitReadBlock = NodeHandler.isBlockedForContact(jid, "readReceipts", false);
 
     var shouldBlock = 
-        blockReadReceipt ||
+        (readBlocked && action === "read") ||
+        (readBlocked && action == "receipt" && data["type"] == "read") ||
+        (readBlocked && action == "receipt" && data["type"] == "read-self") ||
+        (readBlocked && action == "receipt" && data["type"] === "played" && (isChatBlocked(jid) || explicitReadBlock)) ||
+
         (onlineUpdatesHookEnabled && action === "presence" && data["type"] === "available") ||
         (typingBlocked && action == "presence" && data["type"] == "composing") ||
         (typingBlocked && action == "chatstate" && node.content[0].tag == "composing");
@@ -95,6 +90,13 @@ NodeHandler.isSentNodeAllowed = function (node)
         {
             case "read":
             case "receipt":
+
+                var isReadReceiptAllowed = readReceiptExceptions.get(jid)?.expiresAt > Date.now();
+                if (isReadReceiptAllowed)
+                {
+                    console.log("WAIncognito: Allowing read receipt to " + jid);
+                    return true;
+                }
 
                 document.dispatchEvent(new CustomEvent('onReadConfirmationBlocked', { detail: jid }));
 
