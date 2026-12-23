@@ -67,7 +67,6 @@ wsHook.before = function (originalData, url)
         // encrytped binary payload
         var decryptedNodes = await MultiDevice.decryptNoisePacket(originalData, /* isIncoming */ false);
         if (decryptedNodes == null) return originalData;
-        let didBlockNode = false;
 
         for (var i = 0; i < decryptedNodes.length; i++)
         {
@@ -77,8 +76,7 @@ wsHook.before = function (originalData, url)
 
             var realNode = await decodeAndCheckStanza(decryptedFrame, false);
             
-            var [isAllowed, manipulatedNode] = await NodeHandler.interceptOutgoingNode(realNode);
-            if (!isAllowed) didBlockNode = true;
+            var [, manipulatedNode] = await NodeHandler.interceptOutgoingNode(realNode);
             decryptedNodes[i] = {node: manipulatedNode, counter: counter};
 
             if (WAdebugMode || WAPassthroughWithDebug)
@@ -88,9 +86,7 @@ wsHook.before = function (originalData, url)
             }
         }
 
-        const packedNode = didBlockNode
-            ? await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, false)
-            : originalData;
+        const packedNode = await MultiDevice.encryptAndPackNodesForSending(decryptedNodes, false);
 
         if (!isInterceptionWorking && decryptedNodes.length)
         {
