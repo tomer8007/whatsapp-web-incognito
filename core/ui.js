@@ -1559,7 +1559,7 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
 
     const shouldRestore = isRevokedMessage(dataID);
     if (!shouldRestore && !contactToggleFor(chatJidOfMessageElement(messageNode), "markDeleted", true)) return;
-    const wasRevokeBlocked = !document.dispatchEvent(new CustomEvent("checkBlockedRevoke", { detail: msgID, cancelable: true }));
+    const wasRevokeBlocked = !document.dispatchEvent(new CustomEvent("checkBlockedRevoke", { detail: JSON.stringify({ messageID: msgID }), cancelable: true }));
     if (wasRevokeBlocked)
     {
         markMessageDeleted(messageNode);
@@ -1603,7 +1603,7 @@ async function restoreDeletedMessageIfNeeded(messageNode, msgID, dataID)
 
 function isRevokedMessage(dataID)
 {
-    return !document.dispatchEvent(new CustomEvent("checkRevokedMessage", { detail: dataID, cancelable: true }));
+    return !document.dispatchEvent(new CustomEvent("checkRevokedMessage", { detail: JSON.stringify({ dataID }), cancelable: true }));
 }
 
 function renderDeletedMessage(messageNode, messageData, dataID)

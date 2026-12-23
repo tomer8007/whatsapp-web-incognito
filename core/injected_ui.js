@@ -320,7 +320,11 @@ document.addEventListener('sendReadConfirmation', async function (e)
     if (aliases)
         for (const alias of aliases)
             if (blockedChats.get(alias) === aliases) blockedChats.delete(alias);
+
+    // The receipts of this chat went out, so the isolated world can cancel its manual scheduled blue ticks.
     if (unreadCount > 0) announceReceiptsSent(chat, jid);
+
+    // animate out the incognito message
     const warningMessage = document.getElementsByClassName("incognito-message")[0];
     if (warningMessage?.messageID?.startsWith(chatJid))
     {
@@ -348,7 +352,13 @@ document.addEventListener("sendReadConfirmationForJid", async function(e)
 
 document.addEventListener("checkBlockedRevoke", function(event)
 {
-    if (typeof blockedRevokedIds !== "undefined" && blockedRevokedIds.has(event.detail)) event.preventDefault();
+    if (typeof event.detail !== "string" || typeof blockedRevokedIds === "undefined") return;
+    try
+    {
+        const messageID = JSON.parse(event.detail)?.messageID;
+        if (typeof messageID === "string" && blockedRevokedIds.has(messageID)) event.preventDefault();
+    }
+    catch {}
 });
 
 let revokeMessageCollection;
@@ -357,9 +367,11 @@ document.addEventListener("checkRevokedMessage", function(event)
     if (typeof event.detail !== "string") return;
     try
     {
+        const dataID = JSON.parse(event.detail)?.dataID;
+        if (typeof dataID !== "string") return;
         revokeMessageCollection ??= require("WAWebCollections")?.Msg;
         // shortcut: check the in-memory collection, add a keyed fallback if rendered revokes can miss the cache.
-        if (revokeMessageCollection?.get(event.detail)?.type === "revoked") event.preventDefault();
+        if (revokeMessageCollection?.get(dataID)?.type === "revoked") event.preventDefault();
     }
     catch {}
 });
