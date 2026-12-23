@@ -668,7 +668,6 @@ function exposeWhatsAppAPI()
     window.WhatsAppAPI.ChatCollection = require("WAWebChatCollection").ChatCollection;
     window.WhatsAppAPI.Seen = require("WAWebUpdateUnreadChatAction");
     window.WhatsAppAPI.Communication = require("WAComms").getComms();
-    installUnreadCountHook(window.WhatsAppAPI.Seen);
     window.WhatsAppAPI.LoadEarlierMessages = require("WAWebChatLoadMessages");
     window.WhatsAppAPI.sendPresenceStatusProtocol = require("WASendPresenceStatusProtocol").sendPresenceStatusProtocol;
     window.WhatsAppAPI.SignalStore = require("WAWebSignalProtocolStore");

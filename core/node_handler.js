@@ -61,18 +61,6 @@ NodeHandler.isBlockedForContact = function (jid, field, globalBlocked)
     }
 }
 
-NodeHandler.shouldBlockReadReceipt = function (jid, type)
-{
-    if (!NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled)) return false;
-    if (type === "played" && !isChatBlocked(jid) && !NodeHandler.isBlockedForContact(jid, "readReceipts", false)) return false;
-    if (readReceiptExceptions.get(jid)?.expiresAt > Date.now())
-    {
-        if (WAdebugMode) console.log("WAIncognito: Allowing read receipt to " + jid);
-        return false;
-    }
-    return true;
-}
-
 NodeHandler.isSentNodeAllowed = function (node)
 {
     var action = node.tag;
@@ -86,9 +74,17 @@ NodeHandler.isSentNodeAllowed = function (node)
     var receiptType = action === "read" ? "read" : data.type;
     var isReadReceipt = action === "read" || (action === "receipt" &&
         (receiptType === "read" || receiptType === "read-self" || receiptType === "played"));
+    var blockReadReceipt = isReadReceipt && NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled) &&
+        (receiptType !== "played" || isChatBlocked(jid) || NodeHandler.isBlockedForContact(jid, "readReceipts", false));
+
+    if (blockReadReceipt && readReceiptExceptions.get(jid)?.expiresAt > Date.now())
+    {
+        if (WAdebugMode) console.log("WAIncognito: Allowing read receipt to " + jid);
+        return true;
+    }
 
     var shouldBlock = 
-        (isReadReceipt && NodeHandler.shouldBlockReadReceipt(jid, receiptType)) ||
+        blockReadReceipt ||
         (onlineUpdatesHookEnabled && action === "presence" && data["type"] === "available") ||
         (typingBlocked && action == "presence" && data["type"] == "composing") ||
         (typingBlocked && action == "chatstate" && node.content[0].tag == "composing");

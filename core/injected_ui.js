@@ -10,32 +10,6 @@ document.addEventListener('onMainUIReady', function (e)
     if (window.WAIncognitoOptions.removeForwardedTag === true) installForwardingHook();
 });
 
-function installUnreadCountHook(seen)
-{
-    const sendSeen = seen?.sendSeen;
-    if (typeof sendSeen !== "function") return;
-    try
-    {
-        seen.sendSeen = function (...args)
-        {
-            const chat = args[0]?.chat;
-            if (chat?.id && NodeHandler.settingsReady())
-            {
-                const jid = getJidOfChat(chat);
-                if (NodeHandler.shouldBlockReadReceipt(jid))
-                {
-                    console.log("WAIncognito: Blocked automatic read receipt for " + jid);
-                    if (chat.unreadCount || chat.pendingSeenCount)
-                        document.dispatchEvent(new CustomEvent("onReadConfirmationBlocked", { detail: jid }));
-                    return Promise.resolve(false);
-                }
-            }
-            return sendSeen.apply(this, args);
-        };
-    }
-    catch (error) { console.warn("WAIncognito: Could not install the unread count hook", error); }
-}
-
 let forwardingHookInstalled = false;
 function installForwardingHook()
 {
