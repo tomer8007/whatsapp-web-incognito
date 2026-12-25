@@ -1,6 +1,6 @@
 [package]
 name = "waincognito-tauri"
-version = "2.8.3"
+version = "2.8.4"
 description = "WAIncognito desktop shell (Tauri v2)"
 edition = "2021"
 license = "GPL-3.0"
