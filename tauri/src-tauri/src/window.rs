@@ -555,6 +555,11 @@ fn is_wayland() -> bool {
         })
 }
 
+#[cfg(not(target_os = "linux"))]
+fn is_wayland() -> bool {
+    false
+}
+
 #[cfg(target_os = "linux")]
 fn set_background_mode(window: &WebviewWindow, background: bool) {
     // On Wayland `gdk_wayland_window_set_opacity` is a no-op and compositors ignore
