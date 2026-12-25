@@ -151,7 +151,13 @@ function copyInto(files, destDir) {
   for (const f of files) {
     const dest = join(destDir, f);
     mkdirSync(dirname(dest), { recursive: true });
-    cpSync(join(ROOT, f), dest);
+    // Force UMD vendor libraries (pako, pbf, sweetalert) to take their browser-global
+    // branch when injected into WhatsApp Web's page world where AMD `define` is present.
+    if (f.startsWith('lib/') && f.endsWith('.js') && isUmdBundle(f)) {
+      writeFileSync(dest, wrapUmd(readSource(join(ROOT, f))));
+    } else {
+      cpSync(join(ROOT, f), dest);
+    }
   }
 }
 
