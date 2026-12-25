@@ -7,9 +7,9 @@ if (typeof chrome !== 'undefined' && typeof browser === 'undefined') {
 
 if (
   typeof importScripts === 'function' &&
-  (typeof WAIJidUtils === 'undefined' || typeof WAISettingsSchema === 'undefined')
+  (typeof WAIJidUtils === 'undefined' || typeof WAISettingsSchema === 'undefined' || typeof defaultOptions === 'undefined' || typeof applyContactRule === 'undefined')
 ) {
-  importScripts('shared/jid_utils.js', 'shared/settings_schema.js');
+  importScripts('shared/jid_utils.js', 'shared/settings_schema.js', 'core/options_schema.js', 'core/contact_rules.js');
 }
 
 (function () {
@@ -23,8 +23,9 @@ if (
     ? chrome.tabs
     : ((typeof browser !== 'undefined' && browser.tabs) ? browser.tabs : null);
 
-  var SHARED_KEYS = WAISettingsSchema.allKeys('shared');
-  var SHARED_DEFAULTS = WAISettingsSchema.defaults('shared');
+  var UPSTREAM_DEFAULTS = (typeof defaultOptions === 'function') ? defaultOptions() : {};
+  var SHARED_KEYS = Array.from(new Set(WAISettingsSchema.allKeys('shared').concat(Object.keys(UPSTREAM_DEFAULTS))));
+  var SHARED_DEFAULTS = Object.assign({}, UPSTREAM_DEFAULTS, WAISettingsSchema.defaults('shared'));
 
   function resolveStoredOptions(storage) {
     var base = Object.assign({}, SHARED_DEFAULTS);
@@ -227,6 +228,37 @@ if (
       storageSet({ ephemeral_notes: {} }).then(function () {
         notifyWhatsAppTabs({ name: 'wai:notesUpdated', notes: {} }, senderTabId);
         callback({});
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'getContactRules') {
+      storageGet(['contactRules']).then(function (storage) {
+        callback((storage && storage.contactRules) || {});
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'setContactRule') {
+      storageGet(['contactRules']).then(function (storage) {
+        var rules = (typeof applyContactRule === 'function')
+          ? applyContactRule((storage && storage.contactRules) || {}, messageEvent.jid, messageEvent.field, messageEvent.value)
+          : Object.assign({}, (storage && storage.contactRules) || {});
+        storageSet({ contactRules: rules }).then(function () {
+          callback(rules);
+        });
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'clearContactRules') {
+      storageGet(['contactRules']).then(function (storage) {
+        var rules = (typeof clearContactRules === 'function')
+          ? clearContactRules((storage && storage.contactRules) || {}, messageEvent.jids || [])
+          : {};
+        storageSet({ contactRules: rules }).then(function () {
+          callback(rules);
+        });
       });
       return true;
     }

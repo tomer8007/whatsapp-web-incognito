@@ -5,7 +5,6 @@
 var MultiDevice = {};
 
 var originalImportKey = crypto.subtle.importKey;
-MultiDevice.MAX_NOISE_COUNTER_SLOTS = 10;
 
 MultiDevice.initialize = function()
 {
@@ -13,6 +12,8 @@ MultiDevice.initialize = function()
     MultiDevice.readKeyImported = null;
     MultiDevice.writeKey = null;
     MultiDevice.writeKeyImported = null;
+    MultiDevice.readCounter = 0;
+    MultiDevice.writeCounter = 0;
     MultiDevice.readCounters = [0];
     MultiDevice.writeCounters = [0];
     MultiDevice.readCounterIndex = 0;
@@ -31,19 +32,17 @@ MultiDevice.initialize = function()
             if (keyUsages.includes("encrypt"))
             {
                 MultiDevice.writeKey = keyData;
+                MultiDevice.writeCounter = 0;
                 MultiDevice.writeKeyImported = key;
-                // New key means old counter slots are for a stale key; reset conservatively.
-                MultiDevice.writeCounters = [0];
-                MultiDevice.writeCounterIndex = 0;
+                MultiDevice.writeCounters.push(0);
                 console.log("WAIncognito: Noise encryption key has been replaced.");
             }
             else if (keyUsages.includes("decrypt"))
             {
                 MultiDevice.readKey = keyData;
                 MultiDevice.readKeyImported = key;
-                // New key means old counter slots are for a stale key; reset conservatively.
-                MultiDevice.readCounters = [0];
-                MultiDevice.readCounterIndex = 0;
+                MultiDevice.readCounter = 0;
+                MultiDevice.readCounters.push(0);
                 console.log("WAIncognito: Noise decryption key has been replaced.");
             }
         }
@@ -90,10 +89,12 @@ MultiDevice.decryptNoisePacket = async function(payload, isIncoming = true)
         var size = binaryReader.readUint8() << 16 | binaryReader.readUint16();
         var frame = binaryReader.readBuffer(size);
 
-        var frameResult = await MultiDevice.getGoodCounterIndexForDecryption(frame, isIncoming);
-        var counter = isIncoming ? MultiDevice.readCounters[frameResult.counterIndex]++ : MultiDevice.writeCounters[frameResult.counterIndex]++;
+        var counterIndex = await MultiDevice.getGoodCounterIndexForDecryption(frame, isIncoming);
+        var counter = isIncoming ? MultiDevice.readCounters[counterIndex]++ : MultiDevice.writeCounters[counterIndex]++;
         
-        frames.push({frame: frame, counter: counter, decryptedFrame: frameResult.decryptedFrame});
+        var frameInfo = {frame: frame, counter: counter};
+
+        frames.push(frameInfo);
     }
 
     try
@@ -101,9 +102,14 @@ MultiDevice.decryptNoisePacket = async function(payload, isIncoming = true)
         for (var i = 0; i < frames.length; i++)
         {
             var frameInfo = frames[i];
-            var decryptedFrame = frameInfo.decryptedFrame;
+            
+            var currentFrame = frameInfo.frame;
             var counter = frameInfo.counter;
-
+            
+            var key = isIncoming ? MultiDevice.readKeyImported : MultiDevice.writeKeyImported;
+            var algorithmInfo = {name: "AES-GCM", iv: MultiDevice.counterToIV(counter), additionalData: new ArrayBuffer(0)};
+    
+            var decryptedFrame = await window.crypto.subtle.decrypt(algorithmInfo, key, currentFrame);
             var flags = new Uint8Array(decryptedFrame)[0];
             var decryptedFrameOpened = decryptedFrame.slice(1);
             if (flags & 2)
@@ -117,9 +123,23 @@ MultiDevice.decryptNoisePacket = async function(payload, isIncoming = true)
     }
     catch (exception)
     {
-        console.error("Could not process decrypted Noise packet");
-        console.error(exception);
-        throw exception;
+        if (exception.name.includes("OperationError"))
+        {
+            // reverse the counter, in case this is another socket
+            if (isIncoming) MultiDevice.readCounter--;
+            else MultiDevice.writeCounter--;
+
+            var counter = isIncoming ? MultiDevice.readCounter : MultiDevice.writeCounter;
+
+            throw ("Couldn't decrypt Noise packet: wrong counter (" + counter + ") in decryption, isIncoming: " + isIncoming);
+        }
+        else
+        {
+            console.error("Could not decrypt Noise packet");
+            console.error(exception);
+            waDebugBreak();
+            throw exception;
+        }
     }
 
     return frames;
@@ -164,17 +184,22 @@ MultiDevice.encryptPacket = async function(payload, isIncoming = true, counter =
     var key = isIncoming ? MultiDevice.readKeyImported : MultiDevice.writeKeyImported;
 
     var algorithmInfo = {name: "AES-GCM", iv: MultiDevice.counterToIV(counter), additionalData: new ArrayBuffer(0)};
-    try
-    {
-        return await window.crypto.subtle.encrypt(algorithmInfo, key, payload);
-    }
-    catch (exception)
-    {
-        console.error("Could not encrypt a packet:");
-        console.error(exception);
-        // propagate: the packet must not be sent half-decoded on failure
-        throw exception;
-    }
+    return window.crypto.subtle.encrypt(algorithmInfo, key, payload)
+    .catch(function(e) {
+        console.error(e);
+        //debugger;
+    });
+    
+};
+
+MultiDevice.sizeOfPacket = function(payload)
+{
+    var binaryReader = new BinaryReader();
+    binaryReader.writeBuffer(payload);
+    binaryReader._readIndex = 0;
+
+    var size = binaryReader.readUint8() << 16 | binaryReader.readUint16();
+    return size;
 };
 
 
@@ -182,6 +207,7 @@ MultiDevice.decryptE2EMessagesFromMessageNode = async function(messageNode)
 {
     var remoteJid = messageNode.attrs["jid"] ? messageNode.attrs["jid"] : messageNode.attrs["from"];
     var participant = messageNode.attrs["participant"];
+    var participantLid = messageNode.attrs["participant_lid"];
 
     var fromJid = participant ? participant : remoteJid;
     fromJid = fromJid.toString();
@@ -190,10 +216,8 @@ MultiDevice.decryptE2EMessagesFromMessageNode = async function(messageNode)
     var keyDistributionMessage = null;
 
     // get the storage
-    if (!window.WhatsAppAPI) exposeWhatsAppAPI();
-
-    var storageModule = window.WhatsAppAPI.SignalStore;
-    var storage = storageModule.getSignalProtocolStore();
+    var storageModule = requireWhatsAppAPI().SignalStore;
+    storage = storageModule.getSignalProtocolStore();
     if (storage == undefined) 
     {
         storageModule.enableMemSignalStore();
@@ -201,46 +225,52 @@ MultiDevice.decryptE2EMessagesFromMessageNode = async function(messageNode)
     }
 
     var childMessages = messageNode.content;
-    for (var ciphertextMessage of childMessages)
+    for (var message of childMessages)
     {
-        if (ciphertextMessage.tag != "enc") continue;
+        if (message.tag != "enc") continue;
 
-        var ciphertext = ciphertextMessage.content;
-        var ciphertextType = ciphertextMessage.attrs["type"];
+        var ciphertext = message.content;
+        var chiphertextType = message.attrs["type"];
 
         // decrypt the message
         var address = fromJid;
-        var decryptedCiphertext = null;
+        var message = null;
 
         try
         {
-            switch (ciphertextType)
+            // d.getSignalProtocolStore)().loadSession(t);
+            // t.decryptContent
+            // decryptSignalProto
+            switch (chiphertextType)
             {
                 case "pkmsg":
-                    decryptedCiphertext = await MultiDevice.signalDecryptPrekeyWhisperMessage(ciphertext, storage, address);
+                    // Pre-Key message, aka establishing new secure session
+                    message = await MultiDevice.signalDecryptPrekeyWhisperMessage(ciphertext, storage, address);
                     break;
                 case "msg":
-                    decryptedCiphertext = await MultiDevice.signalDecryptWhisperMessage(ciphertext, storage, address);
+                    // Regular message
+                    message = await MultiDevice.signalDecryptWhisperMessage(ciphertext, storage, address);
                     break;
                 case "skmsg":
-                    decryptedCiphertext = await MultiDevice.signalDecryptSenderKeyMessage(ciphertext, storage, remoteJid, address, keyDistributionMessage);
+                    // Sender Key message, aka group message
+                    message = await MultiDevice.signalDecryptSenderKeyMessage(ciphertext, storage, remoteJid, address, keyDistributionMessage);
                     break;
             }
         }
         catch (e)
         {
-            console.warn("WhatsIncognito: Skipping decryption of " + ciphertextType + " from " + address + " due to exception.");
+            console.warn("WhatsIncognito: Skipping decryption of " + chiphertextType + " from " + address + " due to exception.");
             console.warn(e);
             if (e.name) console.warn(e.name);
             continue;
         }
         
         // unpad the message
-        if (decryptedCiphertext == null) continue; 
-        decryptedCiphertext = new Uint8Array(decryptedCiphertext);
-        decryptedCiphertext = new Uint8Array(decryptedCiphertext.buffer, decryptedCiphertext.byteOffset, decryptedCiphertext.length - decryptedCiphertext[decryptedCiphertext.length - 1]);
+        if (message == null) continue; 
+        message = new Uint8Array(message);
+        message = new Uint8Array(message.buffer, message.byteOffset, message.length - message[message.length - 1]);
     
-        var decryptedMessage = Message.read(new Pbf(decryptedCiphertext));
+        var decryptedMessage = Message.read(new Pbf(message));
         decryptedMessages.push(decryptedMessage);
 
         if (decryptedMessage.senderKeyDistributionMessage)
@@ -254,20 +284,59 @@ MultiDevice.decryptE2EMessagesFromMessageNode = async function(messageNode)
 }
 
 //
+// WhatsApp's own API object is created lazily (exposeWhatsAppAPI in interception.js) and its modules may not be loaded yet during the
+// first frames after startup. These helpers never throw a ReferenceError and never leave a half-built API behind.
+//
+var WHATSAPP_API_NOT_READY = "WhatsAppAPI is not ready yet";
+
+// the API, trying to expose it once if needed; null while WhatsApp's modules are not loaded
+function lazyWhatsAppAPI()
+{
+    try
+    {
+        if (window.WhatsAppAPI && window.WhatsAppAPI.Communication) return window.WhatsAppAPI;
+        if (typeof exposeWhatsAppAPI == "function") exposeWhatsAppAPI();
+        return window.WhatsAppAPI && window.WhatsAppAPI.Communication ? window.WhatsAppAPI : null;
+    }
+    catch (e)
+    {
+        window.WhatsAppAPI = undefined; // do not keep a half-built object: the next frame tries again
+        return null;
+    }
+}
+
+// like lazyWhatsAppAPI, but throws the "not ready" error that the packet hooks log once and pass through
+function requireWhatsAppAPI()
+{
+    var api = lazyWhatsAppAPI();
+    if (!api) throw new Error(WHATSAPP_API_NOT_READY);
+    return api;
+}
+
+// true for the errors above (including the ReferenceError of older code paths)
+function isWhatsAppAPINotReady(exception)
+{
+    var text = String(exception && exception.message ? exception.message : exception);
+    return text.indexOf(WHATSAPP_API_NOT_READY) > -1 || /WhatsAppAPI is not defined/.test(text);
+}
+
+//
 // Signal related code
 //
 
 MultiDevice.signalDecryptWhisperMessage = async function(whisperMessageBuffer, storage, address)
 {
-    var widAddress = WhatsAppAPI.WAWebWidFactory.createDeviceWidOrThrow(address);
-    var lidAddress = WhatsAppAPI.WAWebSignalCommonUtils.createSignalAddress(widAddress, false);
+    var api = requireWhatsAppAPI();
+    var widAddress = api.WAWebWidFactory.createDeviceWidOrThrow(address);
+    var lidAddress = api.WAWebSignalCommonUtils.createSignalAddress(widAddress, false);
     var sessionObject = await storage.loadSession(lidAddress);
     if (sessionObject == null)
     {
         console.error("Can't get session for " + address.toString());
-        return null;
+        waDebugBreak();
     }
 
+    var version = (new Uint8Array(whisperMessageBuffer))[0];
     var messageProto = whisperMessageBuffer.slice(1, whisperMessageBuffer.byteLength - 8);
     var whisperMessage = WhisperMessage.read(new Pbf(messageProto));
 
@@ -302,6 +371,7 @@ MultiDevice.signalDecryptWhisperMessage = async function(whisperMessageBuffer, s
     catch (exception)
     {
         console.error("E2E plaintext decryption failed.")
+        waDebugBreak();
         throw exception;
     }
     
@@ -310,10 +380,12 @@ MultiDevice.signalDecryptWhisperMessage = async function(whisperMessageBuffer, s
 // decryptPkMsg
 MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMessageBuffer, storage, address)
 {
-    var widAddress = WhatsAppAPI.WAWebWidFactory.createDeviceWidOrThrow(address);
-    var lidAddress = WhatsAppAPI.WAWebSignalCommonUtils.createSignalAddress(widAddress, false);
+    var api = requireWhatsAppAPI();
+    var widAddress = api.WAWebWidFactory.createDeviceWidOrThrow(address);
+    var lidAddress = api.WAWebSignalCommonUtils.createSignalAddress(widAddress, false);
     var sessionObject = await storage.loadSession(lidAddress);
 
+    var version = (new Uint8Array(prekeyWhisperMessageBuffer))[0];
     var messageProto = prekeyWhisperMessageBuffer.slice(1, prekeyWhisperMessageBuffer.byteLength);
     var prekeyMessage = PreKeyWhisperMessage.read(new Pbf(messageProto));
 
@@ -321,6 +393,7 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
     var ourEphemeralKey = await storage.loadPreKey(prekeyMessage.preKeyId); // preKeyPair
     var ourSignedKey = await storage.loadSignedPreKey(prekeyMessage.signedPreKeyId);
 
+    version = (new Uint8Array(prekeyMessage.message))[0];
     messageProto = prekeyMessage.message.slice(1, prekeyMessage.message.byteLength - 8);
     var whisperMessage = WhisperMessage.read(new Pbf(messageProto));
 
@@ -350,7 +423,8 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
     {
         // new session, see decryptPkMsgWithNewSession, // initiateSessionIncoming
         isNewSession = true;
-        var sharedSecret = new Uint8Array((ourEphemeralKey === undefined || prekeyMessage.baseKey === undefined) ? 32 * 4 : 32 * 5);
+        var sharedSecret = (ourEphemeralKey === undefined || prekeyMessage.baseKey === undefined) ? 
+                            sharedSecret = new Uint8Array(32 * 4) : new Uint8Array(32 * 5);
         for (var i = 0; i < 32; i++) {
             sharedSecret[i] = 0xff;
         }
@@ -386,6 +460,7 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
     {
         console.error("E2E plaintext decryption failed at signalDecryptPrekeyWhisperMessage. is new session: " + isNewSession);
         console.error("session address: " + lidAddress);
+        waDebugBreak();
         throw exception;
     }
     // plaintext makes sense? good.
@@ -395,10 +470,12 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
 
 MultiDevice.signalDecryptSenderKeyMessage = async function(senderKeyMessageBuffer, storage, groupId, address, keyDistributionMessage)
 {
-    var widAdress = WhatsAppAPI.WAWebSignalCommonUtils.createSignalAddress(WhatsAppAPI.WAWebWidFactory.createDeviceWidOrThrow(address), false);
+    var api = requireWhatsAppAPI();
+    var widAdress = api.WAWebSignalCommonUtils.createSignalAddress(api.WAWebWidFactory.createDeviceWidOrThrow(address), false);
     var senderKeyName = `${groupId}::${widAdress}`; // createSignalLikeSenderKeyName
     var senderKey = await storage.loadSenderKey(senderKeyName);
 
+    var version = new Uint8Array(senderKeyMessageBuffer)[0];
     var messageProto = senderKeyMessageBuffer.slice(1, senderKeyMessageBuffer.byteLength - 64);
     var senderKeyMessage = SenderKeyMessage.read(new Pbf(messageProto));
     var id = senderKeyMessage.id;
@@ -473,7 +550,8 @@ MultiDevice.signalGetMessageKey = async function(chainKey, chainMsgCounter, coun
 
     if (counter < chainMsgCounter) 
     {
-        throw new Error("Possible duplicated message (counter < chain message counter)");
+        console.warn("Possible duplicated message (counter < chain message counter)"); // look in messageKeys?
+        throw "possbile duplicated message";
     }
 
     var messageKey = null;
@@ -498,89 +576,72 @@ MultiDevice.signalGetMessageKey = async function(chainKey, chainMsgCounter, coun
 // Helper functions
 //
 
-MultiDevice.getNoiseCounterState = function(isIncoming)
-{
-    return isIncoming ?
-        {counters: MultiDevice.readCounters, indexName: "readCounterIndex"} :
-        {counters: MultiDevice.writeCounters, indexName: "writeCounterIndex"};
-};
-
-MultiDevice.noteNoiseCounterSuccess = function(isIncoming, counterIndex)
-{
-    var countersArray = isIncoming ? MultiDevice.readCounters : MultiDevice.writeCounters;
-    if (counterIndex < 0 || counterIndex >= countersArray.length) return;
-
-    // Keep last-good-first probing by moving the active slot to the front (MRU).
-    var counterValue = countersArray[counterIndex];
-    countersArray.splice(counterIndex, 1);
-    countersArray.unshift(counterValue);
-
-    if (isIncoming) MultiDevice.readCounterIndex = 0;
-    else MultiDevice.writeCounterIndex = 0;
-};
-
-MultiDevice.addNoiseCounterSlot = function(isIncoming, counterValue)
-{
-    var countersArray = isIncoming ? MultiDevice.readCounters : MultiDevice.writeCounters;
-
-    // Bound slot growth; drop least-recently-active slots before adding a new one.
-    while (countersArray.length >= MultiDevice.MAX_NOISE_COUNTER_SLOTS && countersArray.length > 1)
-    {
-        countersArray.pop();
-    }
-
-    countersArray.push(counterValue);
-    return countersArray.length - 1;
-};
-
 MultiDevice.getGoodCounterIndexForDecryption = async function(currentFrame, isIncoming)
 {
-    // Try to decrypt the frame with known counters and return the decrypted plaintext
-    // to avoid a second AES-GCM decrypt in decryptNoisePacket.
+    // we'll try to decrypt the frame with all the counters, to see which one is the counter that belongs to the current socket
+    var mainCounter = isIncoming ? MultiDevice.readCounters[MultiDevice.readCounterIndex] : MultiDevice.writeCounters[MultiDevice.writeCounterIndex];
     var key = isIncoming ? MultiDevice.readKeyImported : MultiDevice.writeKeyImported;
-    var countersArray = isIncoming ? MultiDevice.readCounters : MultiDevice.writeCounters;
-    var rememberedIndex = isIncoming ? MultiDevice.readCounterIndex : MultiDevice.writeCounterIndex;
 
-    var probeOrder = [];
-    if (rememberedIndex >= 0 && rememberedIndex < countersArray.length)
-    {
-        probeOrder.push(rememberedIndex);
-    }
+    var foundCounterIndex = -1;
+
+    // Prepeare the known tracked counters,
+    var countersArray = isIncoming ? MultiDevice.readCounters : MultiDevice.writeCounters;
+
     for (var i = 0; i < countersArray.length; i++)
     {
-        if (i !== rememberedIndex) probeOrder.push(i);
-    }
+        var counter = countersArray[i];
 
-    for (var j = 0; j < probeOrder.length; j++)
-    {
-        var counterIndex = probeOrder[j];
-        var counter = countersArray[counterIndex];
-        var decryptedFrame = await MultiDevice.testFrameDecryption(counter, key, currentFrame);
-        if (decryptedFrame)
+        var isCounterCorrect = await MultiDevice.testFrameDecryption(counter, key, currentFrame);
+        if (isCounterCorrect)
         {
-            MultiDevice.noteNoiseCounterSuccess(isIncoming, counterIndex);
-            return {ok: true, decryptedFrame: decryptedFrame, counterIndex: 0};
+            // decryption seemed successful
+            foundCounterIndex = i;
+            // remember the good one
+            if (isIncoming)
+            {
+                MultiDevice.readCounterIndex = i;
+            }
+            else
+            {
+                MultiDevice.writeCounterIndex = i;
+            }
+
+            break;
         }
     }
 
-    // Try the one stolen from within WA's javascript state
-    if (WhatsAppAPI.Communication.socket)
+    if (foundCounterIndex == -1)
     {
-        var socketCounter = isIncoming ? WhatsAppAPI.Communication.socket.$7 : WhatsAppAPI.Communication.socket.$8;
-        if (socketCounter != null)
+        // try the one stolen from within WA's javascript state
+        var api = lazyWhatsAppAPI(); // null this early: skip this fallback quietly, counter detection continues on the next frame
+        if (api && api.Communication.socket)
         {
-            var socketDecryptedFrame = await MultiDevice.testFrameDecryption(socketCounter, key, currentFrame);
-            if (socketDecryptedFrame)
+            var counter = isIncoming ? api.Communication.socket.$7 : api.Communication.socket.$8;
+            if (MultiDevice.testFrameDecryption(counter, key, currentFrame))
             {
-                var foundCounterIndex = MultiDevice.addNoiseCounterSlot(isIncoming, socketCounter);
-                MultiDevice.noteNoiseCounterSuccess(isIncoming, foundCounterIndex);
-                return {ok: true, decryptedFrame: socketDecryptedFrame, counterIndex: 0};
+                // add this counter
+                if (isIncoming) 
+                {
+                    MultiDevice.readCounters.push(api.Communication.socket.$7);
+                    foundCounterIndex = MultiDevice.readCounters.length - 1;
+                }
+                else
+                {
+                    MultiDevice.writeCounters.push(api.Communication.socket.$8);
+                    foundCounterIndex = MultiDevice.writeCounters.length - 1;
+                }
             }
         }
+       
     }
 
-    console.warn("WAIncognito: decryption is not working, COUNTER PROBLEM");
-    throw waiNoiseError("Couldn't get the correct counter (isIncoming: " + isIncoming + ")");
+    if (foundCounterIndex == -1)
+    {
+        console.warn("WAIncongito: decryption is not working, COUNTER PROBLEM");
+        throw "Couldn't get the correct counter (isIncoming: " + isIncoming + ")" 
+    }
+
+    return foundCounterIndex;
 }
 
 MultiDevice.testFrameDecryption = async function(counter, key, currentFrame)
@@ -589,18 +650,20 @@ MultiDevice.testFrameDecryption = async function(counter, key, currentFrame)
 
     try
     {
-        return await window.crypto.subtle.decrypt(algorithmInfo, key, currentFrame);
+        var decryptedFrame = await window.crypto.subtle.decrypt(algorithmInfo, key, currentFrame);
     }
     catch (exception)
     {
-        if (isOperationError(exception))
+        if (exception.name.includes("OperationError"))
         {
             // wrong counter
-            return null;
+            return false;
         }
         else
             throw exception;
     }
+
+    return true;
 }
 
 MultiDevice.HMAC_SHA256 = async function(toSign, key)
@@ -637,12 +700,9 @@ MultiDevice.looksLikeHandshakePacket = function(payload)
     binaryReader.writeBuffer(payload);
 
     var startOffset = 3;
-    binaryReader._readIndex = 0;
-    if (binaryReader.readUint16() == 0x5741) startOffset = 0x7; // chat
-    binaryReader._readIndex = 0xB;
-    if (binaryReader.readUint16() == 0x5741) startOffset = 0x12; // chat?ED={routingToken}
-    binaryReader._readIndex = 0xD;
-    if (binaryReader.readUint16() == 0x5741) startOffset = 0x14; // chat?ED={routingToken} version 2
+    if (binaryReader._readIndex = 0, binaryReader.readUint16() == 0x5741) startOffset = 0x7; // chat
+    if (binaryReader._readIndex = 0xB, binaryReader.readUint16() == 0x5741) startOffset = 0x12; // chat?ED={routingToken}
+    if (binaryReader._readIndex = 0xD, binaryReader.readUint16() == 0x5741) startOffset = 0x14; // chat?ED={routingToken} version 2
 
     if (startOffset > 3) MultiDevice.numPacketsSinceHandshake = 0; // client hello
     if (++MultiDevice.numPacketsSinceHandshake > 3) return false;
@@ -676,16 +736,12 @@ MultiDevice.looksLikeHandshakePacket = function(payload)
         if (MultiDevice.readKey != null)
         {
             MultiDevice.prevReadKey = MultiDevice.readKey;
-            MultiDevice.prevWriteKey = MultiDevice.writeKey;
+            MultiDevice.prevWriteKey = MultiDevice.prevWriteKey;
         }
 
         // reset the counters on a new connection to avoid weird stuff
         MultiDevice.readKey = null;
         MultiDevice.writeKey = null;
-        MultiDevice.readCounters = [0];
-        MultiDevice.writeCounters = [0];
-        MultiDevice.readCounterIndex = 0;
-        MultiDevice.writeCounterIndex = 0;
     }
 
     return looksLikeHandshakePacket;
@@ -718,29 +774,6 @@ MultiDevice.counterToIV = function(counter)
     const buffer = new ArrayBuffer(12);
     new DataView(buffer).setUint32(8, counter);
     return new Uint8Array(buffer);
-};
-
-function waiNoiseError(message)
-{
-    var error = new Error(message);
-    error.passthrough = true;
-    return error;
-}
-
-// True when crypto.subtle rejects with the AES-GCM authentication error: the
-// counter is wrong (another socket's frame, or a stale entry).
-function isOperationError(exception)
-{
-    return !!exception && typeof exception.name === "string" && exception.name.includes("OperationError");
-}
-
-MultiDevice.isExpectedNoiseError = function(exception)
-{
-    if (!exception) return false;
-    if (exception.passthrough) return true;
-    if (typeof(exception) == "string") return exception.includes("counter");
-    if (typeof(exception.message) !== "string" || exception.message === "") return false;
-    return exception.message.includes("stream end") || exception.message.includes("counter");
 };
 
 function toArrayBuffer(array)
