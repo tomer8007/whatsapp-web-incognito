@@ -404,13 +404,13 @@ pub fn create_main(
     }
     attach_close_behaviour(&window);
     if start_hidden {
-        // Tray-resident, but MAPPED: an unmapped window makes WebKit treat the
-        // page as hidden (1 s timer alignment, visibilitychange), which is the
-        // one thing autostart must not do to the WhatsApp socket. The window is
-        // mapped at opacity 0 and 1x1, so nothing is visible; show_main restores
-        // the real size and opacity.
+        // On Wayland `gdk_wayland_window_set_opacity` is a no-op, so stay unmapped.
+        // On X11, keep the toplevel mapped at opacity 0 and 1x1 so WebKit does not
+        // treat the page as hidden (1 s timer alignment, visibilitychange).
         set_background_mode(&window, true);
-        let _ = window.show();
+        if !is_wayland() {
+            let _ = window.show();
+        }
     }
     Ok(window)
 }
@@ -542,8 +542,34 @@ pub(crate) fn save_window_state(window: &WebviewWindow) {
 ///
 /// Residual caveat: on Wayland `gdk_wayland_window_set_opacity` is a no-op, so the
 /// visual hide needs a live check; the focus/skip-taskbar hints still apply.
+/// True when running on a native Wayland GDK display (not X11 or XWayland).
+#[cfg(target_os = "linux")]
+fn is_wayland() -> bool {
+    use gtk::prelude::ObjectExt;
+    gtk::gdk::Display::default()
+        .map(|d| d.type_().name().contains("Wayland"))
+        .unwrap_or_else(|| {
+            std::env::var("XDG_SESSION_TYPE")
+                .map(|v| v.eq_ignore_ascii_case("wayland"))
+                .unwrap_or(false)
+        })
+}
+
 #[cfg(target_os = "linux")]
 fn set_background_mode(window: &WebviewWindow, background: bool) {
+    // On Wayland `gdk_wayland_window_set_opacity` is a no-op and compositors ignore
+    // X11 skip-taskbar/pager hints and enforce a minimum window size > 1x1, leaving
+    // a visible blank window behind. Hide/show natively instead.
+    if is_wayland() {
+        if background {
+            let _ = window.hide();
+        } else {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        eprintln!("[wai] window background mode (wayland hide/show): {background}");
+        return;
+    }
     if background {
         // Remember the real size before shrinking. Only the first hide stores it:
         // a repeated close request while already hidden must not record 1x1.
