@@ -48,6 +48,19 @@
         return s;
       };
       Tracked.prototype = Native.prototype;
+      ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function (k) {
+        if (typeof Native[k] !== 'undefined') {
+          try {
+            Object.defineProperty(Tracked, k, {
+              value: Native[k],
+              enumerable: true,
+              configurable: true
+            });
+          } catch (e) {
+            Tracked[k] = Native[k];
+          }
+        }
+      });
       if (Current !== Tracked) globalThis.WebSocket = Tracked;
     } catch (e) { /* non-fatal: we just lose socket reporting */ }
   }

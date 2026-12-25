@@ -17,6 +17,10 @@ class FakeWS {
   send(d) { this.sent.push(d); }
   close() { this._rs = 3; }
 }
+FakeWS.CONNECTING = 0;
+FakeWS.OPEN = 1;
+FakeWS.CLOSING = 2;
+FakeWS.CLOSED = 3;
 
 function resetGlobals({ native = true } = {}) {
   tracker.socket = null;
@@ -93,4 +97,13 @@ test('a missing native constructor is survivable, not fatal', () => {
 test('readSocket is a no-op without a tracked socket', () => {
   resetGlobals();
   assert.doesNotThrow(() => tracker.readSocket());
+});
+
+test('wrapped WebSocket preserves static readyState constants', () => {
+  resetGlobals();
+  tracker.bindSocket();
+  assert.strictEqual(globalThis.WebSocket.CONNECTING, 0);
+  assert.strictEqual(globalThis.WebSocket.OPEN, 1);
+  assert.strictEqual(globalThis.WebSocket.CLOSING, 2);
+  assert.strictEqual(globalThis.WebSocket.CLOSED, 3);
 });

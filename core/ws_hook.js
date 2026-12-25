@@ -83,6 +83,20 @@ var wsHook = {};
 
 		return WSObject;
 	}
+	WebSocket.prototype = _WS.prototype;
+	['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function (k) {
+		if (typeof _WS[k] !== 'undefined') {
+			try {
+				Object.defineProperty(WebSocket, k, {
+					value: _WS[k],
+					enumerable: true,
+					configurable: true
+				});
+			} catch (e) {
+				WebSocket[k] = _WS[k];
+			}
+		}
+	});
 })();
 
 // Mutable MessageEvent.
