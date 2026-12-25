@@ -51,7 +51,7 @@ function walk(dir, out) {
  */
 export function collect(opts) {
   const out = resolve(opts.out);
-  const prefer = opts.prefer || 'electron';
+  const prefer = opts.prefer || 'tauri';
   const log = opts.log || (() => {});
   const dryRun = opts.dryRun === true;
 
@@ -95,7 +95,7 @@ export function collect(opts) {
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const argv = process.argv.slice(2);
   const opt = (n) => argv.find((a) => a.startsWith(`--${n}=`))?.split('=')[1];
-  const prefer = opt('prefer') || 'electron';
+  const prefer = opt('prefer') || 'tauri';
   if (prefer !== 'electron' && prefer !== 'tauri') {
     console.error('--prefer must be electron or tauri');
     process.exit(2);

@@ -73,46 +73,31 @@ what keeps `git merge upstream/master` clean.
 ```bash
 pnpm install
 
-pnpm build           # all four targets (firefox, chrome, electron, geckoview)
+pnpm build           # firefox, chrome, electron (reference), geckoview
 pnpm build:chrome    # dist/extension/chrome   -> Chrome, "Load unpacked"
 pnpm build:firefox   # dist/extension/firefox  -> Firefox
-pnpm build:electron  # app/.build/             -> desktop app
+pnpm build:tauri     # tauri/src-tauri/build-artifacts + gen (primary desktop app)
 
 pnpm package:ext       # release/extensions/*.zip + firefox .xpi
 pnpm package:chrome    # just the chrome zip
 pnpm package:firefox   # just the firefox zip + .xpi
+pnpm package:tauri     # build Tauri desktop installers (deb, rpm, AppImage, NSIS)
+pnpm package:tauri:deb # build just the Tauri .deb package
 
-pnpm verify          # 31 build-time assertions
+pnpm verify          # bundle assertions
 pnpm test            # unit tests
+pnpm test:tauri      # Tauri bridge/injection tests
 pnpm check           # build + package + verify + test, no GUI  <- what CI runs
-pnpm one             # the above, then launch the app and print a verdict
-pnpm dev             # the whole dev loop: build, verify, watch, and launch the app
-pnpm start           # run the desktop app
-
-pnpm doctor          # bare-window probe: is WhatsApp reachable, which engine
-pnpm kill            # stop stale instances left holding the single-instance lock
 ```
 
-Packaging the desktop app is `pnpm exec electron-builder` — the same command the release
-workflow runs. Two flags that are not scripts, because both files document them already:
-`node scripts/build.mjs --clean` and `node scripts/dev.mjs --once`.
-
-> **On Linux the `.deb` install runs with the Chromium zygote sandbox on.**
-> Chromium wants `chrome-sandbox` to be root-owned with mode `4755`, which the
-> package's `postinst` script sets on install and on upgrade (it runs as root
-> in both cases). A dev checkout (`npm`/`pnpm`) can never produce those
-> permissions, so `pnpm start` passes `--no-sandbox` on its own command line —
-> and where the unprivileged-namespace fallback is also unavailable (a
-> container, a restricted VM, a seccomp/AppArmor profile blocking
-> `unshare(CLONE_NEWUSER)`), that flag is the only thing standing between you
-> and a silent abort before any window exists. Note the ordering trap that
-> caused a real "clicking the icon does nothing" bug: the abort happens during
-> early Chromium startup, *before* the app's JavaScript runs, so appending the
-> switch from `main.js` cannot save a launch — `main.js` only appends it when
-> the helper is misconfigured, as best-effort for child processes. The
-> per-renderer `sandbox: false` and the navigation lock to `web.whatsapp.com`
-> are unchanged and are what actually bound what this app loads. See
-> [ARCHITECTURE.md](docs/ARCHITECTURE.md) §2.
+> **Desktop shell: Tauri (primary) / Electron (deprecated).**
+> The release pipeline publishes the **Tauri v2** desktop app under `tauri/`
+> (see [tauri/README.md](tauri/README.md)). The legacy **Electron** shell under
+> `app/electron/` is **deprecated** and kept as reference documentation only
+> (see [app/electron/README.md](app/electron/README.md) and
+> [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
+> Legacy Electron scripts (`build:electron`, `dist`, `start`, `dev`, `one`,
+> `doctor`, `kill`) remain in `package.json` for reference and unit tests.
 
 `build` only ever wrote *unpacked* directories, so `package:ext` is what turns them into
 the zips you actually install or submit. It packages what is already in `dist/extension/`

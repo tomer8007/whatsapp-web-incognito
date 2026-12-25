@@ -34,7 +34,7 @@ on:
         required: false
         default: all
         type: choice
-        options: [all, extension, electron, tauri, android]
+        options: [all, extension, tauri, android]
       bump_manifest:
         description: 'Rewrite package.json to <version> and commit to master'
         required: false
@@ -78,10 +78,6 @@ concurrency:
 
 permissions:
   contents: write
-
-env:
-  ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
-  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -392,213 +388,12 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
-  # ---------------------------------------------------------------------------
-  # Extension zips. We zip the build output (dist/extension/<browser>), which
-  # build.mjs already derived from manifest.json, rather than the repo root. The old
-  # `mv !(release|.github)` approach shipped app/, scripts/ and docs/ to users; zipping
-  # a build target cannot leak anything, and cannot drift from what verify-bundles
-  # checked.
-  # ---------------------------------------------------------------------------
-  build-extension:
-    name: build extension (${{ matrix.browser }})
-    needs: [resolve, verify]
-    if: needs.resolve.outputs.should_release == 'true' && (needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'extension')
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        browser: [chrome, firefox]
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build extension
-        env:
-          BROWSER: ${{ matrix.browser }}
-        run: node scripts/build.mjs --target="$BROWSER"
-
-      - name: Package zip
-        env:
-          BROWSER: ${{ matrix.browser }}
-          VERSION: ${{ needs.resolve.outputs.version }}
-        run: |
-          set -euo pipefail
-
-          SRC="dist/extension/$BROWSER"
-          if [ ! -f "$SRC/manifest.json" ]; then
-            echo "::error::$SRC/manifest.json is missing; the build produced no loadable extension."
-            exit 1
-          fi
-
-          OUT="artifacts/WAIncognito-$VERSION-$BROWSER.zip"
-          mkdir -p artifacts
-
-          # Reproducible bytes: zip embeds file mtimes, so normalise them to the commit
-          # date and pin the timezone. Without this, rebuilding the same commit produces
-          # a different checksum and "did the artefact change?" is unanswerable.
-          EPOCH="$(git log -1 --format=%ct)"
-          find "$SRC" -exec touch -d "@$EPOCH" {} +
-
-          # Sorted input plus a pinned mtime means the same commit always produces a
-          # byte-identical zip.
-          ( cd "$SRC" \
-            && find . -type f -print0 \
-               | LC_ALL=C sort -z \
-               | TZ=UTC xargs -0 zip -X -9 -q "$GITHUB_WORKSPACE/$OUT" )
-
-          echo "packed $(unzip -l "$OUT" | tail -1 | awk '{print $2}') files into $OUT"
-          if [ "$BROWSER" = "firefox" ]; then
-            cp "$OUT" "${OUT%.zip}.xpi"
-          fi
-          sha256sum "$OUT"*
-          ls -l "$OUT"*
-
-      - name: Upload extension zip
+      - name: Upload extension zips
+        if: needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'extension'
         uses: actions/upload-artifact@v4
         with:
-          name: extension-${{ matrix.browser }}
-          path: artifacts/*
-          retention-days: 14
-          if-no-files-found: error
-
-  # ---------------------------------------------------------------------------
-  # Desktop installers, one runner per platform/arch.
-  # ---------------------------------------------------------------------------
-  build-electron:
-    name: build electron (${{ matrix.name }})
-    needs: [resolve, verify]
-    if: needs.resolve.outputs.should_release == 'true' && (needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'electron')
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: linux-x64,   os: ubuntu-latest, args: --linux --x64 }
-          - { name: windows-x64, os: windows-latest, args: --win --x64, cert: WIN_CSC_LINK, pass: WIN_CSC_PASSWORD }
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24.x
-          cache: pnpm
-
-      - name: Restore electron-builder cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
-          key: eb-${{ runner.os }}-${{ hashFiles('package.json') }}
-          restore-keys: eb-${{ runner.os }}-
-
-      - name: Install
-        run: pnpm install --frozen-lockfile
-
-      - name: Install the signing certificate
-        # Inert when the secret is absent: the build falls through to unsigned, which
-        # is the current behaviour. electron-builder reads CSC_LINK and
-        # CSC_KEY_PASSWORD from the environment, so this needs no package.json change.
-        #
-        # Windows signing uses the per-platform secret name from the matrix.
-        if: matrix.cert != ''
-        shell: bash
-        # Matrix values arrive as env vars rather than being interpolated into the
-        # script: a `${{ }}` expanded inside `run:` is a shell-injection surface, and
-        # it also makes the step impossible to exercise outside a runner.
-        env:
-          MATRIX_NAME: ${{ matrix.name }}
-          CERT_SECRET: ${{ matrix.cert }}
-          B64: ${{ secrets[matrix.cert] }}
-          PW: ${{ secrets[matrix.pass] }}
-        run: |
-          set -euo pipefail
-          if [ -z "$B64" ]; then
-            echo "::notice::$CERT_SECRET is unset - building $MATRIX_NAME unsigned."
-            echo "SIGNED=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          DEST="$RUNNER_TEMP/ci-cert.p12"
-          # Decoded with node, not base64: the GNU and BSD base64 flags disagree
-          # (-d/-D/-o) and this step has to work on every runner in the matrix.
-          node -e 'require("fs").writeFileSync(process.argv[1], Buffer.from(process.env.B64, "base64"))' "$DEST"
-          if [ ! -s "$DEST" ]; then
-            echo "::error::$CERT_SECRET did not decode to a non-empty file. Is it base64 of a raw .p12?"
-            exit 1
-          fi
-          echo "CSC_LINK=$DEST" >> "$GITHUB_ENV"
-          echo "CSC_KEY_PASSWORD=$PW" >> "$GITHUB_ENV"
-          echo "SIGNED=true" >> "$GITHUB_ENV"
-          echo "::notice::signing $MATRIX_NAME with $CERT_SECRET"
-
-      - name: Install system dependencies for Linux packaging
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y rpm libarchive-tools
-
-      - name: Build electron target
-        run: pnpm run build:electron
-
-      - name: Package
-        shell: bash
-        env:
-          # Only consulted when CSC_LINK is unset. With a certificate installed,
-          # electron-builder uses that and never reaches auto-discovery.
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          EB_ARGS: ${{ matrix.args }}
-        # --publish never: electron-builder must never try to reach a release
-        # provider. This job uploads artefacts; the publish job owns the release.
-        run: pnpm exec electron-builder $EB_ARGS --publish never
-
-      - name: Record signing status
-        # An unsigned artefact that looks identical to a signed one is the failure
-        # mode this prevents: say it plainly on the run page.
-        if: always()
-        shell: bash
-        env:
-          MATRIX_NAME: ${{ matrix.name }}
-        run: |
-          {
-            echo "### $MATRIX_NAME"
-            echo ""
-            echo "- signed: \`${SIGNED:-false}\`"
-            echo "- notarised: \`${NOTARIZED:-false}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "${SIGNED:-false}" != "true" ] && [ "$MATRIX_NAME" != "linux-x64" ]; then
-            echo "::warning::$MATRIX_NAME is UNSIGNED. Expect a Gatekeeper/SmartScreen prompt."
-          fi
-
-      - name: Collect installers
-        shell: bash
-        env:
-          MATRIX_NAME: ${{ matrix.name }}
-        run: |
-          set -euo pipefail
-          # Dedupe into a per-platform directory so both runners can hand their
-          # artefacts to one publish job without filename collisions.
-          mkdir -p "artifacts/$MATRIX_NAME"
-          find release -maxdepth 1 -type f \
-            \( -name '*.exe' -o -name '*.msi' -o -name '*.zip' \
-               -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.pacman' -o -name '*.pkg.tar.zst' -o -name '*.blockmap' -o -name '*.yml' \) \
-            -exec cp {} "artifacts/$MATRIX_NAME/" \;
-          if [ -z "$(ls -A "artifacts/$MATRIX_NAME")" ]; then
-            echo "::error::electron-builder produced no installers for $MATRIX_NAME."
-            ls -la release || true
-            exit 1
-          fi
-          ls -l "artifacts/$MATRIX_NAME"
-
-      - name: Upload installers
-        uses: actions/upload-artifact@v4
-        with:
-          name: electron-${{ matrix.name }}
-          path: artifacts/**
+          name: extension-zips
+          path: release/extensions/*
           retention-days: 14
           if-no-files-found: error
 
@@ -607,7 +402,7 @@ jobs:
   # ---------------------------------------------------------------------------
   build-android:
     name: build android (apk)
-    needs: [resolve, verify]
+    needs: [resolve]
     if: needs.resolve.outputs.should_release == 'true' && (needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'android')
     runs-on: ubuntu-latest
     steps:
@@ -626,6 +421,16 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
 
       - name: Install
         run: pnpm install --frozen-lockfile
@@ -646,8 +451,8 @@ jobs:
   # ---------------------------------------------------------------------------
   build-tauri:
     name: build tauri (${{ matrix.name }})
-    needs: [resolve, verify]
-    if: needs.resolve.outputs.should_release == 'true' && (needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'electron' || needs.resolve.outputs.targets == 'tauri')
+    needs: [resolve]
+    if: needs.resolve.outputs.should_release == 'true' && (needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'tauri')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -723,14 +528,12 @@ jobs:
   # ---------------------------------------------------------------------------
   publish:
     name: publish
-    needs: [resolve, verify, build-extension, build-electron, build-android, build-tauri]
+    needs: [resolve, verify, build-android, build-tauri]
     if: >-
       always()
       && needs.resolve.result == 'success'
       && needs.resolve.outputs.should_release == 'true'
       && needs.verify.result == 'success'
-      && (needs.build-extension.result == 'success' || needs.build-extension.result == 'skipped')
-      && (needs.build-electron.result == 'success' || needs.build-electron.result == 'skipped')
       && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
       && (needs.build-tauri.result == 'success' || needs.build-tauri.result == 'skipped')
     runs-on: ubuntu-latest
@@ -789,7 +592,6 @@ jobs:
             artifacts/**/*.rpm
             artifacts/**/*.pkg.tar.zst
             artifacts/**/*.pacman
-            artifacts/**/*.blockmap
           fail_on_unmatched_files: false
 
       - name: Update APT, RPM (DNF), and Arch Linux repositories on GitHub Pages

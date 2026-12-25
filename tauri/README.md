@@ -1,7 +1,8 @@
 # Tauri v2 shell
 
-Experimental replacement for the Electron shell. The Electron app under `app/electron/`
-stays the reference implementation until this reaches parity.
+Primary desktop shell for WAIncognito, replacing the legacy Electron shell. The
+deprecated Electron app under `app/electron/` is kept as reference documentation
+only (see [app/electron/README.md](../app/electron/README.md)).
 
 Read `docs/TAURI_AUDIT.md` first: it records what in `docs/TAURI_PLAN.md` is sound, what
 was wrong, and what is deliberately still missing.

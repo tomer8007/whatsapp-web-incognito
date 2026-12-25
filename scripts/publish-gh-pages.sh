@@ -30,22 +30,35 @@ echo "Installing repository tools (dpkg-dev, createrepo-c)..."
 sudo apt-get update && sudo apt-get install -y dpkg-dev createrepo-c || true
 
 TARGET_DIR="$(mktemp -d)"
-trap 'rm -rf "$TARGET_DIR"' EXIT
+GPG_TMP="$(mktemp -d)"
+trap 'rm -rf "$TARGET_DIR" "$GPG_TMP"' EXIT
+
+REPO_PIDS=()
 
 if [ "$DEB_COUNT" -gt 0 ]; then
   echo "Updating Debian/Ubuntu APT repository..."
-  node "$ROOT/scripts/update-apt-repo.mjs" --artifacts="$ARTIFACTS" --out="$TARGET_DIR/apt"
+  mkdir -p "$GPG_TMP/apt" && chmod 700 "$GPG_TMP/apt"
+  GNUPGHOME="$GPG_TMP/apt" node "$ROOT/scripts/update-apt-repo.mjs" --artifacts="$ARTIFACTS" --out="$TARGET_DIR/apt" &
+  REPO_PIDS+=($!)
 fi
 
 if [ "$RPM_COUNT" -gt 0 ]; then
   echo "Updating Fedora/RHEL DNF repository..."
-  node "$ROOT/scripts/update-rpm-repo.mjs" --artifacts="$ARTIFACTS" --out="$TARGET_DIR/rpm"
+  mkdir -p "$GPG_TMP/rpm" && chmod 700 "$GPG_TMP/rpm"
+  GNUPGHOME="$GPG_TMP/rpm" node "$ROOT/scripts/update-rpm-repo.mjs" --artifacts="$ARTIFACTS" --out="$TARGET_DIR/rpm" &
+  REPO_PIDS+=($!)
 fi
 
 if [ "$ARCH_COUNT" -gt 0 ]; then
   echo "Updating Arch Linux repository..."
-  node "$ROOT/scripts/update-arch-repo.mjs" --artifacts="$ARTIFACTS" --out="$TARGET_DIR/arch"
+  mkdir -p "$GPG_TMP/arch" && chmod 700 "$GPG_TMP/arch"
+  GNUPGHOME="$GPG_TMP/arch" node "$ROOT/scripts/update-arch-repo.mjs" --artifacts="$ARTIFACTS" --out="$TARGET_DIR/arch" &
+  REPO_PIDS+=($!)
 fi
+
+for pid in "${REPO_PIDS[@]}"; do
+  wait "$pid"
+done
 
 cat << 'EOF' > "$TARGET_DIR/index.html"
 <!DOCTYPE html>
