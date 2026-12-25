@@ -8,6 +8,13 @@ fn main() {
     println!("cargo:rerun-if-changed=build-artifacts");
     println!("cargo:rerun-if-changed=gen");
     println!("cargo:rerun-if-changed=capabilities");
+    println!("cargo:rerun-if-changed=../../core");
+    println!("cargo:rerun-if-changed=../../shared");
+    println!("cargo:rerun-if-changed=../../lib");
+    println!("cargo:rerun-if-changed=../../app/electron/shim.js");
+    println!("cargo:rerun-if-changed=../../app/electron/socket_tracker.js");
+    println!("cargo:rerun-if-changed=../../app/electron/user-agent.js");
+    println!("cargo:rerun-if-changed=../../app/electron/page-hooks");
 
     for required in [
         "build-artifacts/critical.js",
@@ -25,7 +32,49 @@ fn main() {
         }
     }
 
+    // Warn when generated artifacts are older than any source directory they come from.
+    if let Ok(meta) = std::fs::metadata("build-artifacts/meta.json") {
+        if let Ok(built_at) = meta.modified() {
+            let sources = [
+                "../../core",
+                "../../shared",
+                "../../lib",
+                "../../app/electron/shim.js",
+                "../../app/electron/socket_tracker.js",
+                "../../app/electron/user-agent.js",
+                "../../app/electron/page-hooks",
+            ];
+            for src in sources {
+                if is_newer_than(std::path::Path::new(src), built_at) {
+                    println!(
+                        "cargo:warning=Tauri build artifacts may be stale ({src} is newer than build-artifacts/meta.json); run `npm run build:tauri`"
+                    );
+                    break;
+                }
+            }
+        }
+    }
+
     let attributes = tauri_build::Attributes::new()
         .app_manifest(tauri_build::AppManifest::new().commands(COMMANDS));
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
+}
+
+fn is_newer_than(path: &std::path::Path, cutoff: std::time::SystemTime) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if meta.is_file() {
+        return meta.modified().map(|t| t > cutoff).unwrap_or(false);
+    }
+    if meta.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries.flatten() {
+                if is_newer_than(&entry.path(), cutoff) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }

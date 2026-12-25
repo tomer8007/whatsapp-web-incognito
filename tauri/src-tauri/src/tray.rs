@@ -38,7 +38,7 @@ pub struct TrayState {
     reason: Mutex<Option<MenuItem<Wry>>>,
     last_counters: Mutex<Option<String>>,
     pin_clear: Mutex<Option<MenuItem<Wry>>>,
-    last_status: Mutex<Option<(crate::watchdog::Status, String)>>,
+    last_status: Mutex<Option<(crate::watchdog::Status, String, bool)>>,
 }
 
 fn current(checked: &Value, spec: &prefs::Spec) -> bool {
@@ -531,20 +531,25 @@ pub fn set_counters(app: &AppHandle, text: &str) {
 
 /// Reflect the watchdog verdict in the tray. The menu row stays short; the reason lives
 /// in the tooltip so the menu does not jump around with long failure text.
-pub fn set_status(app: &AppHandle, status: crate::watchdog::Status, reason: &str) {
+pub fn set_status(app: &AppHandle, status: crate::watchdog::Status, reason: &str, recovering: bool) {
     let reason: String = reason.chars().take(160).collect();
     let state = app.state::<TrayState>();
     {
         let Ok(mut last) = state.last_status.lock() else { return };
-        let next = (status, reason.clone());
+        let next = (status, reason.clone(), recovering);
         if last.as_ref() == Some(&next) {
             return;
         }
         *last = Some(next);
     }
+    let label = if recovering {
+        format!("Status: {} (Recovering…)", status.label())
+    } else {
+        format!("Status: {}", status.label())
+    };
     if let Ok(guard) = state.status.lock() {
         if let Some(item) = guard.as_ref() {
-            let _ = item.set_text(format!("Status: {}", status.label()));
+            let _ = item.set_text(&label);
         }
     }
     if let Ok(guard) = state.reason.lock() {
@@ -553,9 +558,11 @@ pub fn set_status(app: &AppHandle, status: crate::watchdog::Status, reason: &str
         }
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let suffix = if recovering { " [Recovering…]" } else { "" };
         let _ = tray.set_tooltip(Some(format!(
-            "Whatsapp Incognito - {}: {}",
+            "Whatsapp Incognito - {}{}: {}",
             status.label(),
+            suffix,
             reason
         )));
     }

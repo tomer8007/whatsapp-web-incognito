@@ -14,10 +14,10 @@
 //! exponential and capped, and stops after `MAX_ESCALATIONS` so a permanently broken
 //! page is not reloaded forever.
 //!
-//! Not yet ported (tracked in docs/TAURI_AUDIT.md): the cheap re-arm path (Tauri cannot
-//! re-run init scripts), the generation-decrease rule, and the exact Electron counter
-//! snapshot. The probe covers page errors, vendor-library liveness, socket state and
-//! counter folding.
+//! All core rules from `app/electron/watchdog.js` are ported, including the
+//! generation-decrease check and the recovering state shown in the tray.
+//! Only the cheap in-place re-arm path is omitted because Tauri initialization
+//! scripts cannot be re-run in a live document.
 
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -132,8 +132,12 @@ struct Inner {
     failure_at: Option<Instant>,
     failure: Option<String>,
     last_escalation: Option<Instant>,
+    recovering: bool,
     attempts: u32,
     escalations: u32,
+    /// Last page generation observed via probe. `None` until a probe answers in
+    /// the current document (reset in `note_injected`).
+    observed_generation: Option<u64>,
     // Live probe. `probe_sent` is (sequence, when); a later answer with an older
     // sequence is ignored.
     probe: Option<ProbeAnswer>,
@@ -253,6 +257,15 @@ fn classify(inner: &mut Inner, now: Instant, nav_grace: Duration, settle: Durati
             if answer.vendor_alive == Some(false) {
                 return Verdict::new(Status::NotProtected, "vendor dependencies missing");
             }
+            if let Some(prev) = inner.observed_generation {
+                if st.generation < prev {
+                    return Verdict::new(
+                        Status::NotProtected,
+                        format!("page reloaded (generation {prev} → {})", st.generation),
+                    );
+                }
+            }
+            inner.observed_generation = Some(st.generation);
 
             // 3 = WebSocket.CLOSED. Only report RECONNECTING after the threshold;
             // never reload for it (receipts are not blocked while it lasts, but a
@@ -405,6 +418,7 @@ impl Watchdog {
         if let Ok(mut i) = self.inner.lock() {
             i.injected_at = Some(Instant::now());
             i.generation = 0;
+            i.observed_generation = None;
             i.hook_alive = false;
             i.failure_at = None;
             i.failure = None;
@@ -421,9 +435,10 @@ impl Watchdog {
     /// later, unrelated failure gets a fresh reload budget.
     pub fn note_healthy(&self) {
         if let Ok(mut i) = self.inner.lock() {
-            if i.attempts == 0 && i.escalations == 0 && i.last_escalation.is_none() {
+            if !i.recovering && i.attempts == 0 && i.escalations == 0 && i.last_escalation.is_none() {
                 return;
             }
+            i.recovering = false;
             i.attempts = 0;
             i.escalations = 0;
             i.last_escalation = None;
@@ -551,6 +566,10 @@ impl Watchdog {
         eprintln!("[wai] watchdog: {} ({})", verdict.status.label(), verdict.reason);
     }
 
+    pub fn is_recovering(&self) -> bool {
+        self.inner.lock().map(|i| i.recovering).unwrap_or(false)
+    }
+
     fn take_reload(&self, now: Instant) -> bool {
         let Ok(mut i) = self.inner.lock() else { return false };
         let verdict = classify(&mut i, now, NAV_GRACE, SETTLE);
@@ -558,6 +577,7 @@ impl Watchdog {
             return false;
         }
         i.last_escalation = Some(now);
+        i.recovering = true;
         i.attempts = i.attempts.saturating_add(1);
         i.escalations = i.escalations.saturating_add(1);
         i.recoveries_total = i.recoveries_total.saturating_add(1);
@@ -589,10 +609,12 @@ fn tick(app: &AppHandle, now: Instant) -> Status {
         watchdog.note_healthy();
     }
     watchdog.report(&verdict);
-    crate::tray::set_status(app, verdict.status, &verdict.reason);
+    let recovering = watchdog.is_recovering();
+    crate::tray::set_status(app, verdict.status, &verdict.reason, recovering);
     crate::tray::set_counters(app, &watchdog.counters());
 
     if watchdog.take_reload(now) {
+        crate::tray::set_status(app, verdict.status, &verdict.reason, true);
         if let Some(window) = app.get_webview_window("main") {
             eprintln!("[wai] watchdog: {} -> reload", verdict.reason);
             if let Err(e) = window.reload() {
@@ -981,5 +1003,31 @@ mod tests {
             format_counters(&sparse),
             "0 in / 0 out · 0 blocked · interception unconfirmed · socket no socket"
         );
+    }
+
+    #[test]
+    fn a_decreasing_generation_is_not_protected() {
+        let now = t0();
+        let mut inner = Inner {
+            injected_at: Some(now - Duration::from_secs(10)),
+            observed_generation: Some(2),
+            probe_at: Some(now),
+            probe: Some(ProbeAnswer {
+                ok: true,
+                has_wai: true,
+                vendor_alive: Some(true),
+                state: Some(PageState {
+                    generation: 1,
+                    hook_alive: true,
+                    socket_state: 1,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let v = classify(&mut inner, now, NAV_GRACE, SETTLE);
+        assert_eq!(v.status, Status::NotProtected);
+        assert!(v.reason.contains("generation 2 → 1"), "got: {}", v.reason);
     }
 }
