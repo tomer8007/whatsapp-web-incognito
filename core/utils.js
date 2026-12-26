@@ -620,7 +620,7 @@ function waDebugBreak()
 {
     if (window.WAdebugMode)
     {
-        debugger;
+        console.warn("[WAIncognito] waDebugBreak triggered");
     }
 }
 
@@ -742,3 +742,15 @@ function openDatabaseHealing(options)
     });
 }
 
+
+// Mobile and Waydroid viewport compatibility
+(function ensureMobileCompatibility() {
+    try {
+        if (typeof document !== 'undefined' && !document.querySelector('meta[name="viewport"]')) {
+            var meta = document.createElement('meta');
+            meta.name = 'viewport';
+            meta.content = 'width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes';
+            (document.head || document.documentElement).appendChild(meta);
+        }
+    } catch (e) {}
+})();

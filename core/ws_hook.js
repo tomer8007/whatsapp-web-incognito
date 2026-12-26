@@ -5,21 +5,18 @@ var wsHook = {};
 
 (function() 
 {
-	var before = wsHook.before = function(data, url) 
+	wsHook.before = function(data, url) 
 	{
 		return data;
 	};
-	var after = wsHook.after = function(e, url) 
+	wsHook.after = function(e, url) 
 	{
 		return e;
 	};
-	wsHook.resetHooks = function() 
-	{
-		wsHook.before = before;
-		wsHook.after = after;
-	}
 
-	var _WS = WebSocket; // save the original constructor
+	// Keep the real constructor: the Electron preload stores it in __WAI_NATIVE_WS__
+	// before this hook runs; in the extension context it is still window.WebSocket.
+	var _WS = window.__WAI_NATIVE_WS__ || WebSocket;
 
 	// hook it
 	WebSocket = function(url, protocols) 
@@ -36,8 +33,7 @@ var wsHook = {};
 		var _wsobject = this;
 		wsHook._send = WSObject.send = function(data) 
 		{
-			//data = wsHook.before(data, WSObject.url) || data;
-			new wsHook.before(data, WSObject.url).then(function (newData)
+			Promise.resolve(wsHook.before(data, WSObject.url)).then(function (newData)
 			{
 				// TODO: there could be an error "WebSocket is already in CLOSING or CLOSED state."
 				if (newData != null)
@@ -45,8 +41,15 @@ var wsHook = {};
 				
 			}).catch(function(e)
 			{
-				console.error(e);
-				_send.apply(WSObject, [data]);  
+				console.error("[WAIncognito] wsHook.before failed to process outgoing frame:", e);
+				try
+				{
+					if (typeof window !== "undefined" && window.dispatchEvent)
+					{
+						window.dispatchEvent(new CustomEvent('wai:interception_failure', { detail: { error: String(e && e.message || e), direction: 'outgoing' } }));
+					}
+				}
+				catch (_) {}
 			});
 		}
 
@@ -64,7 +67,7 @@ var wsHook = {};
 				return;
 			}
 		
-			wsHook.after(new MutableMessageEvent(event), this.url).then(function(modifiedEvent)
+			Promise.resolve(wsHook.after(new MutableMessageEvent(event), this.url)).then(function(modifiedEvent)
 			{
 				if (modifiedEvent != null)
 					onmessageFunction.apply(this, [modifiedEvent]);
@@ -80,12 +83,20 @@ var wsHook = {};
 
 		return WSObject;
 	}
-	// preserve the native WebSocket interface: instanceof, prototype and readyState constants
 	WebSocket.prototype = _WS.prototype;
-	WebSocket.CONNECTING = _WS.CONNECTING;
-	WebSocket.OPEN = _WS.OPEN;
-	WebSocket.CLOSING = _WS.CLOSING;
-	WebSocket.CLOSED = _WS.CLOSED;
+	['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED'].forEach(function (k) {
+		if (typeof _WS[k] !== 'undefined') {
+			try {
+				Object.defineProperty(WebSocket, k, {
+					value: _WS[k],
+					enumerable: true,
+					configurable: true
+				});
+			} catch (e) {
+				WebSocket[k] = _WS[k];
+			}
+		}
+	});
 })();
 
 // Mutable MessageEvent.

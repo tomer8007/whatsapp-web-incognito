@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+    tags-ignore: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: check
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate version
+        run: |
+          set -euo pipefail
+          P=$(node -p "require('./package.json').version")
+          if ! [[ "$P" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::package.json version '$P' is not valid semver"
+            exit 1
+          fi
+          echo "WAIncognito version $P"
+
+      - name: Build
+        run: pnpm run build
+
+      - name: Package extensions
+        run: pnpm run package:ext
+
+      - name: Verify bundles
+        run: pnpm run verify
+
+      - name: Test
+        run: pnpm test
+
+  tauri:
+    name: tauri (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebView dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libgtk-3-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri/src-tauri
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - name: Generate Tauri artifacts
+        run: node scripts/build.mjs --target=tauri
+
+      - name: Injection tests
+        run: node --test "tauri/src/tests/*.test.js"
+
+      - name: Rust tests
+        run: cargo test --manifest-path tauri/src-tauri/Cargo.toml
+
+      - name: Release build
+        run: cargo build --release --manifest-path tauri/src-tauri/Cargo.toml

@@ -1,0 +1,622 @@
+# Release pipeline for WAIncognito.
+#
+#   push tag `v*`      -> release exactly that version, no further questions asked
+#   workflow_dispatch  -> full manual control (version override, targets, draft, ...)
+#
+# The two entry points converge on a single `resolve` job that produces one set of
+# job outputs, so every downstream job reads identical values. Nothing downstream
+# re-derives a version from a second source; that is how "the zip says 2.5.7 but the
+# AppImage says 2.5.6" happens.
+#
+# Gate order is deliberate: resolve (validate) -> verify (build+assert+test) ->
+# build (per-platform) -> publish. A release is only ever created from artefacts that
+# passed the same gate CI runs on a PR.
+
+name: Release
+
+on:
+  push:
+    branches: ['master']
+    tags: ['v*']
+
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. 2.5.7 (blank = use package.json)'
+        required: false
+        type: string
+      tag:
+        description: 'Tag for the release (blank = v<version>)'
+        required: false
+        type: string
+      targets:
+        description: 'Which artefacts to build'
+        required: false
+        default: all
+        type: choice
+        options: [all, extension, tauri, android]
+      bump_manifest:
+        description: 'Rewrite package.json to <version> and commit to master'
+        required: false
+        default: false
+        type: boolean
+      create_tag:
+        description: 'Create and push the tag if it does not exist yet'
+        required: false
+        default: true
+        type: boolean
+      draft:
+        description: 'Publish as a draft release'
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: 'Mark the release as a prerelease'
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: 'Build and verify everything, but do not publish a release'
+        required: false
+        default: false
+        type: boolean
+      force:
+        description: 'Skip the tag/version consistency check'
+        required: false
+        default: false
+        type: boolean
+      notes:
+        description: 'Release notes (blank = auto-generated from commits)'
+        required: false
+        type: string
+
+# One release per tag. A second run against the same tag is a mistake, not a
+# parallel job, so queue it instead of racing the first one.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Single source of truth for version / tag / flags. Also the only place that
+  # writes back to the repository (the manifest bump).
+  # ---------------------------------------------------------------------------
+  resolve:
+    name: resolve
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.plan.outputs.should_release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      targets: ${{ steps.plan.outputs.targets }}
+      draft: ${{ steps.plan.outputs.draft }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
+      notes: ${{ steps.plan.outputs.notes }}
+      from_tag: ${{ steps.plan.outputs.from_tag }}
+      bump: ${{ steps.plan.outputs.bump }}
+      create_tag: ${{ steps.plan.outputs.create_tag }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history so the tag comparison below can resolve an existing tag.
+          # `ref` is left at its default on purpose: checkout already handles both
+          # cases (the tag for a push, the selected branch for a dispatch), and
+          # overriding it risks disagreeing with github.sha for annotated tags.
+          fetch-depth: 0
+
+      - name: Resolve version, tag and flags
+        id: plan
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          IN_VERSION: ${{ inputs.version }}
+          IN_TAG: ${{ inputs.tag }}
+          IN_TARGETS: ${{ inputs.targets }}
+          IN_BUMP: ${{ inputs.bump_manifest }}
+          IN_CREATE_TAG: ${{ inputs.create_tag }}
+          IN_DRAFT: ${{ inputs.draft }}
+          IN_PRERELEASE: ${{ inputs.prerelease }}
+          IN_DRY_RUN: ${{ inputs.dry_run }}
+          IN_FORCE: ${{ inputs.force }}
+          IN_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+
+          is_true() { case "${1,,}" in true|1|yes|on) return 0 ;; *) return 1 ;; esac; }
+          say() { echo "::notice::$*"; }
+
+          # Accept "v2.5.7", " 2.5.7 " and "2.5.7" alike. Applied to the version only:
+          # a tag is never rewritten, because on a tag push it is a git object that
+          # already exists and the release has to reference it verbatim.
+          denoise() { printf '%s' "$1" | tr -d '[:space:]'; }
+          strip_v() { local v; v="$(denoise "$1")"; printf '%s' "${v#v}"; }
+          # Surrounding whitespace only. A tag pasted with a trailing space is a typo
+          # worth absorbing; whitespace *inside* one is rejected below rather than
+          # deleted, because silently retagging "release 2.5.6" as "release2.5.6"
+          # publishes something the user did not ask for.
+          trim() {
+            local v="$1"
+            v="${v#"${v%%[![:space:]]*}"}"
+            printf '%s' "${v%"${v##*[![:space:]]}"}"
+          }
+
+          PKG_VERSION=$(node -p "require('./package.json').version")
+
+          FROM_TAG=false
+          SHOULD_RELEASE=true
+
+          if [ "$EVENT_NAME" = "push" ] && [[ "$REF_NAME" == v* ]]; then
+            FROM_TAG=true
+            TAG="$REF_NAME"
+            VERSION="$(strip_v "$REF_NAME")"
+            if [ -n "$IN_VERSION" ]; then
+              echo "::error::the 'version' input is ignored for tag pushes - the tag already names a version. Use workflow_dispatch to override."
+              exit 1
+            fi
+            DRY_RUN=false
+            BUMP=false
+            CREATE_TAG=false
+            DRAFT=false
+            PRERELEASE=false
+            TARGETS=all
+            FORCE=false
+          elif [ "$EVENT_NAME" = "push" ]; then
+            # Push to master: release the package version unless a GitHub Release
+            # already exists. A tag alone may have been created by an earlier,
+            # incomplete release run.
+            VERSION="$PKG_VERSION"
+            TAG="v$VERSION"
+            git fetch --tags origin || true
+            if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+              CREATE_TAG=false
+              RELEASE_STATUS=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+                --header "Accept: application/vnd.github+json" \
+                --header "Authorization: Bearer $GH_TOKEN" \
+                --header "X-GitHub-Api-Version: 2022-11-28" \
+                "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+              case "$RELEASE_STATUS" in
+                200)
+                  say "Version $VERSION (tag $TAG) already has a GitHub Release. Skipping automatic release."
+                  SHOULD_RELEASE=false
+                  ;;
+                404)
+                  say "Tag $TAG exists but has no GitHub Release. Triggering release for version $VERSION."
+                  SHOULD_RELEASE=true
+                  ;;
+                *)
+                  echo "::error::Could not check whether GitHub Release $TAG exists (HTTP $RELEASE_STATUS)."
+                  exit 1
+                  ;;
+              esac
+            else
+              say "New version $VERSION in package.json on $REF_NAME! Triggering automatic release $TAG."
+              SHOULD_RELEASE=true
+              CREATE_TAG=true
+            fi
+            DRY_RUN=false
+            BUMP=false
+            DRAFT=false
+            PRERELEASE=false
+            TARGETS=all
+            FORCE=false
+          else
+            # Normalise the version BEFORE deriving the tag, or "v2.5.7" yields "vv2.5.7".
+            VERSION="$(strip_v "${IN_VERSION:-$PKG_VERSION}")"
+            TAG="$(trim "$IN_TAG")"
+            [ -n "$TAG" ] || TAG="v$VERSION"
+            TARGETS="${IN_TARGETS:-all}"
+            BUMP=$(is_true "$IN_BUMP" && echo true || echo false)
+            CREATE_TAG=$(is_true "$IN_CREATE_TAG" && echo true || echo false)
+            DRAFT=$(is_true "$IN_DRAFT" && echo true || echo false)
+            PRERELEASE=$(is_true "$IN_PRERELEASE" && echo true || echo false)
+            DRY_RUN=$(is_true "$IN_DRY_RUN" && echo true || echo false)
+            FORCE=$(is_true "$IN_FORCE" && echo true || echo false)
+          fi
+
+          # Both checks use bash's own regex rather than grep: grep is line-oriented,
+          # so it would validate only the first line of a value containing a newline
+          # and wave through "v1\nrm -rf /".
+          #
+          # printf %q for the error text: a rejected value can contain control
+          # characters, and an unescaped newline would split the ::error:: annotation
+          # into two and lose the message.
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            printf '::error::%s is not a valid semver version.\n' "$(printf '%q' "$VERSION")"
+            exit 1
+          fi
+
+          # The tag reaches git commands and later run blocks, so it gets the same
+          # treatment as a shell input, not just a display string. This is git's ref
+          # rule: no spaces, no control characters, and none of ~ ^ : ? * [ \
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+            printf '::error::%s is not a usable git tag. Use letters, digits, dot, underscore, slash or hyphen.\n' "$(printf '%q' "$TAG")"
+            exit 1
+          fi
+
+          if [ "$VERSION" != "$PKG_VERSION" ] && [ "$FORCE" != true ] && [ "$BUMP" != true ]; then
+            echo "::error::requested version $VERSION != package.json $PKG_VERSION."
+            echo "::error::Either set bump_manifest=true (updates package.json), or force=true to release $VERSION as-is."
+            exit 1
+          fi
+
+          say "should_release=$SHOULD_RELEASE version=$VERSION tag=$TAG targets=$TARGETS dry_run=$DRY_RUN draft=$DRAFT prerelease=$PRERELEASE"
+          {
+            echo "should_release=$SHOULD_RELEASE"
+            echo "version=$VERSION"
+            echo "tag=$TAG"
+            echo "targets=$TARGETS"
+            echo "dry_run=$DRY_RUN"
+            echo "draft=$DRAFT"
+            echo "prerelease=$PRERELEASE"
+            echo "from_tag=$FROM_TAG"
+            echo "bump=$BUMP"
+            echo "create_tag=$CREATE_TAG"
+            # Release notes are routinely multi-line, and a bare `notes=$value` would
+            # spill the extra lines into GITHUB_OUTPUT as separate, invalid entries.
+            # The heredoc form is the only way to carry a multi-line job output.
+            if [ -n "${IN_NOTES:-}" ]; then
+              echo "notes<<WAI_NOTES_EOF"
+              printf '%s\n' "$IN_NOTES"
+              echo "WAI_NOTES_EOF"
+            else
+              echo "notes="
+            fi
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Bump version in package.json
+        # Only meaningful on a manual run, and only safe from master: the commit goes
+        # back to the branch that the release is cutting from.
+        if: steps.plan.outputs.bump == 'true' && steps.plan.outputs.dry_run == 'false'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          if [ "$VERSION" = "$(node -p "require('./package.json').version")" ]; then
+            echo "package.json is already at $VERSION; nothing to bump"
+            exit 0
+          fi
+
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::bump_manifest only runs from master (this run is on $GITHUB_REF_NAME). Merge to master first, or release without bumping."
+            exit 1
+          fi
+
+          # Surgical replacement in package.json
+          node -e '
+            const fs = require("fs");
+            const v = process.env.VERSION;
+            const f = "package.json";
+            const raw = fs.readFileSync(f, "utf8");
+            const re = /^([ \t]*)"version"[ \t]*:[ \t]*"[^"]*"/m;
+            const m = re.exec(raw);
+            if (!m) throw new Error(`${f}: no "version" field found`);
+            const indent = m[1];
+            const next = raw.replace(re, () => `${indent}"version": ${JSON.stringify(v)}`);
+            if (JSON.parse(next).version !== v) {
+              throw new Error(`${f}: version did not change to ${v}`);
+            }
+            fs.writeFileSync(f, next);
+          '
+
+          FILES=0; ADDED=0; REMOVED=0
+          while read -r a d f; do
+            [ -n "$f" ] || continue
+            FILES=$((FILES + 1)); ADDED=$((ADDED + a)); REMOVED=$((REMOVED + d))
+          done <<< "$(git diff --numstat -- package.json)"
+
+          if [ "$FILES" -ne 1 ] || [ "$ADDED" -ne 1 ] || [ "$REMOVED" -ne 1 ]; then
+            echo "::error::expected a 1-line version swap in package.json, got files=$FILES +$ADDED -$REMOVED"
+            git diff
+            exit 1
+          fi
+          git diff --stat
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add package.json
+          git commit -m "chore: release v$VERSION" -m "[skip ci]"
+          git push origin "HEAD:$GITHUB_REF"
+          echo "::notice::committed the bump to $GITHUB_REF_NAME and pushed it"
+
+      - name: Ensure the tag exists
+        if: steps.plan.outputs.create_tag == 'true' && steps.plan.outputs.dry_run == 'false'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          git fetch --tags --force --quiet
+
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            # Compare against HEAD, which after a bump is the bump commit. $GITHUB_SHA
+            # is ambiguous for annotated tags, so it is not trusted here.
+            EXISTING=$(git rev-list -n1 "$TAG")
+            HEAD_SHA=$(git rev-parse HEAD)
+            if [ "$EXISTING" != "$HEAD_SHA" ]; then
+              echo "::error::tag $TAG already points at $EXISTING, not this commit ($HEAD_SHA). Delete it first, or pick another tag."
+              exit 1
+            fi
+            echo "tag $TAG already exists at this commit; reusing it"
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$TAG" -m "WAIncognito $TAG"
+          git push origin "refs/tags/$TAG"
+          echo "created and pushed $TAG"
+
+  # ---------------------------------------------------------------------------
+  # The CI gate, repeated. A tag is not a licence to skip verification.
+  # ---------------------------------------------------------------------------
+  verify:
+    name: verify
+    needs: resolve
+    if: needs.resolve.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build all targets
+        run: pnpm run build
+
+      - name: Package extensions
+        run: pnpm run package:ext
+
+      - name: Verify bundles
+        run: pnpm run verify
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Upload extension zips
+        if: needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'extension'
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-zips
+          path: release/extensions/*
+          retention-days: 14
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Android GeckoView APK.
+  # ---------------------------------------------------------------------------
+  build-android:
+    name: build android (apk)
+    needs: [resolve]
+    if: needs.resolve.outputs.should_release == 'true' && (needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'android')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app/android/**/*.gradle*', 'app/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Package Android APK
+        run: node scripts/package-android.mjs
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: release/android/*.apk
+          retention-days: 14
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Tauri desktop builds (Linux + Windows).
+  # ---------------------------------------------------------------------------
+  build-tauri:
+    name: build tauri (${{ matrix.name }})
+    needs: [resolve]
+    if: needs.resolve.outputs.should_release == 'true' && (needs.resolve.outputs.targets == 'all' || needs.resolve.outputs.targets == 'tauri')
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, os: ubuntu-latest }
+          - { name: windows-x64, os: windows-latest }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux WebView dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
+            libgtk-3-dev libpipewire-0.3-dev libspa-0.2-dev libclang-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tauri/src-tauri
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Tauri
+        shell: bash
+        working-directory: tauri/src-tauri
+        run: pnpm exec tauri build
+
+      - name: Collect bundles
+        shell: bash
+        env:
+          MATRIX_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "artifacts/$MATRIX_NAME"
+          find tauri/src-tauri/target/release/bundle -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.appimage' \
+               -o -name '*.exe' -o -name '*.msi' -o -name '*.pkg.tar.zst' \) \
+            -exec cp {} "artifacts/$MATRIX_NAME/" \;
+          if [ -z "$(ls -A "artifacts/$MATRIX_NAME")" ]; then
+            echo "::error::tauri build produced no bundles for $MATRIX_NAME."
+            find tauri/src-tauri/target/release -maxdepth 3 -type f | head -50 || true
+            exit 1
+          fi
+          ls -l "artifacts/$MATRIX_NAME"
+
+      - name: Upload Tauri bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: tauri-${{ matrix.name }}
+          path: artifacts/**
+          retention-days: 14
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  # Publish. The explicit result check is required: a skipped build job (because
+  # targets=extension) would otherwise skip the whole publish chain.
+  # ---------------------------------------------------------------------------
+  publish:
+    name: publish
+    needs: [resolve, verify, build-android, build-tauri]
+    if: >-
+      always()
+      && needs.resolve.result == 'success'
+      && needs.resolve.outputs.should_release == 'true'
+      && needs.verify.result == 'success'
+      && (needs.build-android.result == 'success' || needs.build-android.result == 'skipped')
+      && (needs.build-tauri.result == 'success' || needs.build-tauri.result == 'skipped')
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download build artefacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List artefacts
+        run: |
+          set -euo pipefail
+          find artifacts -type f -printf '%10s  %p\n' | sort -k2
+          COUNT=$(find artifacts -type f | wc -l)
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::no artefacts were produced; refusing to publish an empty release."
+            exit 1
+          fi
+
+      - name: Dry run summary
+        if: needs.resolve.outputs.dry_run == 'true'
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          {
+            echo "### Dry run - nothing was published"
+            echo ""
+            echo "Would release \`$TAG\` with:"
+            echo ""
+            find artifacts -type f -printf -- '- `%p` (%s bytes)\n' | sort
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "dry_run=true: artefacts verified and uploaded, release not created"
+
+      - name: Create release
+        if: needs.resolve.outputs.dry_run == 'false'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.resolve.outputs.tag }}
+          name: WAIncognito ${{ needs.resolve.outputs.tag }}
+          body: ${{ needs.resolve.outputs.notes || '' }}
+          draft: ${{ needs.resolve.outputs.draft }}
+          prerelease: ${{ needs.resolve.outputs.prerelease }}
+          generate_release_notes: ${{ needs.resolve.outputs.notes == '' }}
+          files: |
+            artifacts/**/*.zip
+            artifacts/**/*.xpi
+            artifacts/**/*.apk
+            artifacts/**/*.exe
+            artifacts/**/*.msi
+            artifacts/**/*.AppImage
+            artifacts/**/*.deb
+            artifacts/**/*.rpm
+            artifacts/**/*.pkg.tar.zst
+            artifacts/**/*.pacman
+          fail_on_unmatched_files: false
+
+      - name: Update APT, RPM (DNF), and Arch Linux repositories on GitHub Pages
+        if: needs.resolve.outputs.dry_run == 'false'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          RPM_GPG_PRIVATE_KEY: ${{ secrets.RPM_GPG_PRIVATE_KEY || secrets.APT_GPG_PRIVATE_KEY }}
+          ARCH_GPG_PRIVATE_KEY: ${{ secrets.ARCH_GPG_PRIVATE_KEY || secrets.APT_GPG_PRIVATE_KEY }}
+        run: bash scripts/publish-gh-pages.sh artifacts "${{ needs.resolve.outputs.tag }}"
+
+      - name: Release summary
+        if: always() && needs.resolve.outputs.dry_run == 'false'
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          DRAFT: ${{ needs.resolve.outputs.draft }}
+          PRERELEASE: ${{ needs.resolve.outputs.prerelease }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          {
+            echo "### Release \`$TAG\`"
+            echo ""
+            echo "- draft: \`$DRAFT\`"
+            echo "- prerelease: \`$PRERELEASE\`"
+            echo "- triggered by: \`$EVENT\`"
+            echo ""
+            find artifacts -type f -printf -- '- `%p`\n' | sort
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,4 +1,4 @@
-﻿/*
+/*
 This is a content script responsible for some UI.
 */
 
@@ -101,7 +101,7 @@ if (chrome != undefined)
 	var browser = chrome;
 }
 
-initialize();
+initUI();
 
 // The text of the red "Deleted" label on a message (styles.css reads it from a CSS variable)
 function applyDeletedLabel()
@@ -121,7 +121,7 @@ document.addEventListener("waIncognitoPageReady", function()
     catch (exception) { /* the next push (UI ready) still happens */ }
 });
 
-function initialize()
+function initUI()
 {
     applyDeletedLabel();
     // load saved settings
@@ -979,16 +979,16 @@ function refreshHidetagState()
     });
 }
 
-// A WhatsApp-style popover next to an element: "who do you mention?" anchor needs getBoundingClientRect(). options.side: "right" | "above" ...
+// A WhatsApp-style popover next to an element: "who do you mention?" anchor needs getBoundingClientRect(). popoverOpts.side: "right" | "above" ...
 // Its Escape handling is ours: only this popover closes, and the key never reaches WhatsApp (no key events are ever sent to WhatsApp).
 var POPOVER_ICONS = {
     all: "<svg viewBox='0 0 24 24' width='20' height='20' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2'/><circle cx='9' cy='7' r='4'/><path d='M23 21v-2a4 4 0 0 0-3-3.87'/><path d='M16 3.13a4 4 0 0 1 0 7.75'/></svg>",
     selected: "<svg viewBox='0 0 24 24' width='20' height='20' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><polyline points='9 11 12 14 22 4'/><path d='M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'/></svg>",
 };
 
-function showHidetagPopover(anchor, info, onChoose, options)
+function showHidetagPopover(anchor, info, onChoose, popoverOpts)
 {
-    options = options || {};
+    popoverOpts = popoverOpts || {};
     var old = document.querySelector(".wam-popover:not(.wam-closing)"); // one that is fading out does not count
     if (old && old.__close) old.__close();
     var pop = document.createElement("div");
@@ -1018,7 +1018,7 @@ function showHidetagPopover(anchor, info, onChoose, options)
         document.removeEventListener("mousedown", outside, true);
         window.removeEventListener("keydown", onKeyDown, true);
         window.removeEventListener("keyup", onKeyUp, true);
-        if (options.returnFocus && options.returnFocus.focus) { try { options.returnFocus.focus(); } catch (e) {} }
+        if (popoverOpts.returnFocus && popoverOpts.returnFocus.focus) { try { popoverOpts.returnFocus.focus(); } catch (e) {} }
     }
     pop.__close = close;
     [["all", "hidetag.popover.all"], ["selected", "hidetag.popover.selected"]].forEach(function(pair)
@@ -1039,7 +1039,7 @@ function showHidetagPopover(anchor, info, onChoose, options)
     var rect = anchor.getBoundingClientRect();
     var anchorBox = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height };
     var placed = placePopover(anchorBox, { width: pop.offsetWidth, height: pop.offsetHeight }, { width: window.innerWidth, height: window.innerHeight },
-                              options.side || "above", { gap: 12 });
+                              popoverOpts.side || "above", { gap: 12 });
     pop.style.left = placed.left + "px";
     pop.style.top = placed.top + "px";
     pop.setAttribute("data-side", placed.side);

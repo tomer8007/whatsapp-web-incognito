@@ -76,6 +76,7 @@ NodeHandler.isSentNodeAllowed = function (node)
         (readBlocked && action == "receipt" && data["type"] == "read") ||
         (readBlocked && action == "receipt" && data["type"] == "read-self") ||
         (readBlocked && action == "receipt" && data["type"] === "played" && (isChatBlocked(jid) || explicitReadBlock)) ||
+        (typeof stealthVoiceNotesEnabled !== "undefined" && stealthVoiceNotesEnabled && action == "receipt" && data["type"] === "played") ||
 
         (onlineUpdatesHookEnabled && action === "presence" && data["type"] === "available") ||
         (typingBlocked && action == "presence" && data["type"] == "composing") ||

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/capability-schema.json",
+  "identifier": "viewer-local",
+  "description": "In-app blob/data viewer: local origin, no commands at all.",
+  "windows": ["viewer-*"],
+  "permissions": []
+}

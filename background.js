@@ -1,68 +1,284 @@
-﻿// This is the background service worker.
-// It keeps track of the preferences/settings in chrome.storage.local.
+// Background script / Chrome MV3 Service Worker
+// Persists preferences, per-contact whitelist rules, and ephemeral notes.
 
-if (typeof chrome !== "undefined") {
-  var browser = chrome;
+if (typeof chrome !== 'undefined' && typeof browser === 'undefined') {
+  globalThis.browser = chrome;
 }
 
-importScripts("core/options_schema.js", "core/contact_rules.js");
+if (
+  typeof importScripts === 'function' &&
+  (typeof WAIJidUtils === 'undefined' || typeof WAISettingsSchema === 'undefined' || typeof defaultOptions === 'undefined' || typeof applyContactRule === 'undefined')
+) {
+  importScripts('shared/jid_utils.js', 'shared/settings_schema.js', 'core/options_schema.js', 'core/contact_rules.js');
+}
 
-// Default value of every option (from the shared schema). Stored values override these.
-const DEFAULT_OPTIONS = defaultOptions();
+(function () {
+  'use strict';
 
-browser.runtime.onMessage.addListener(function (messageEvent, sender, callback)
-{
-    if (messageEvent.name == "setOptions")
-    {
-        var toStore = {};
-        for (var key of Object.keys(DEFAULT_OPTIONS))
-        {
-            if (key in messageEvent) toStore[key] = messageEvent[key];
+  var runtimeApi = (typeof browser !== 'undefined' && browser.runtime) ? browser.runtime : chrome.runtime;
+  var storageApi = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local)
+    ? chrome.storage.local
+    : ((typeof browser !== 'undefined' && browser.storage && browser.storage.local) ? browser.storage.local : null);
+  var tabsApi = (typeof chrome !== 'undefined' && chrome.tabs)
+    ? chrome.tabs
+    : ((typeof browser !== 'undefined' && browser.tabs) ? browser.tabs : null);
+
+  var UPSTREAM_DEFAULTS = (typeof defaultOptions === 'function') ? defaultOptions() : {};
+  var SHARED_KEYS = Array.from(new Set(WAISettingsSchema.allKeys('shared').concat(Object.keys(UPSTREAM_DEFAULTS))));
+  var SHARED_DEFAULTS = Object.assign({}, UPSTREAM_DEFAULTS, WAISettingsSchema.defaults('shared'));
+
+  function resolveStoredOptions(storage) {
+    var base = Object.assign({}, SHARED_DEFAULTS);
+    if (!storage || typeof storage !== 'object') return base;
+    for (var i = 0; i < SHARED_KEYS.length; i++) {
+      var key = SHARED_KEYS[i];
+      if (!Object.prototype.hasOwnProperty.call(storage, key) || storage[key] === undefined) continue;
+      var coerced = WAISettingsSchema.coerceSetting(key, storage[key], base[key]);
+      if (coerced !== undefined) base[key] = coerced;
+    }
+    return base;
+  }
+
+  function storageGet(keys) {
+    return new Promise(function (resolve) {
+      if (!storageApi || typeof storageApi.get !== 'function') {
+        resolve({});
+        return;
+      }
+      try {
+        var maybePromise = storageApi.get(keys, function (res) {
+          resolve(res || {});
+        });
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          maybePromise.then(function (res) { resolve(res || {}); }, function () { resolve({}); });
         }
-        if (Object.keys(toStore).length > 0) chrome.storage.local.set(toStore);
-    }
-    else if (messageEvent.name == "getContactRules")
-    {
-        chrome.storage.local.get(["contactRules"]).then(function(storage)
-        {
-            callback(storage.contactRules || {});
-        });
-    }
-    else if (messageEvent.name == "setContactRule")
-    {
-        chrome.storage.local.get(["contactRules"]).then(async function(storage)
-        {
-            var rules = applyContactRule(storage.contactRules || {}, messageEvent.jid, messageEvent.field, messageEvent.value);
-            await chrome.storage.local.set({ contactRules: rules });
-            callback(rules);
-        });
-    }
-    else if (messageEvent.name == "clearContactRules")
-    {
-        chrome.storage.local.get(["contactRules"]).then(async function(storage)
-        {
-            var rules = clearContactRules(storage.contactRules || {}, messageEvent.jids || []);
-            await chrome.storage.local.set({ contactRules: rules });
-            callback(rules);
-        });
-    }
-    else if (messageEvent.name == "getOptions")
-    {
-        chrome.storage.local.get(Object.keys(DEFAULT_OPTIONS)).then(function(storage)
-        {
-            var options = {};
-            for (var key of Object.keys(DEFAULT_OPTIONS))
-            {
-                options[key] = storage[key] != undefined ? storage[key] : DEFAULT_OPTIONS[key];
-            }
-            callback(options);
-        });
+      } catch (e) {
+        Promise.resolve(storageApi.get(keys)).then(function (res) { resolve(res || {}); }, function () { resolve({}); });
+      }
+    });
+  }
+
+  function storageSet(values) {
+    return new Promise(function (resolve) {
+      if (!storageApi || typeof storageApi.set !== 'function') {
+        resolve();
+        return;
+      }
+      try {
+        var maybePromise = storageApi.set(values, function () { resolve(); });
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          maybePromise.then(function () { resolve(); }, function () { resolve(); });
+        }
+      } catch (e) {
+        Promise.resolve(storageApi.set(values)).then(function () { resolve(); }, function () { resolve(); });
+      }
+    });
+  }
+
+  function notifyWhatsAppTabs(payload, excludeTabId) {
+    if (!tabsApi || typeof tabsApi.query !== 'function' || typeof tabsApi.sendMessage !== 'function') return;
+    try {
+      tabsApi.query({ url: 'https://web.whatsapp.com/*' }, function (tabs) {
+        if (!Array.isArray(tabs)) return;
+        for (var i = 0; i < tabs.length; i++) {
+          var t = tabs[i];
+          if (!t || t.id === undefined || t.id === excludeTabId) continue;
+          try {
+            var p = tabsApi.sendMessage(t.id, payload);
+            if (p && typeof p.catch === 'function') p.catch(function () {});
+          } catch (e) {}
+        }
+      });
+    } catch (e) {}
+  }
+
+  runtimeApi.onMessage.addListener(function (messageEvent, sender, callback) {
+    if (!messageEvent || typeof messageEvent !== 'object') return false;
+    var senderTabId = sender && sender.tab && sender.tab.id !== undefined ? sender.tab.id : undefined;
+
+    if (messageEvent.name === 'setOptions') {
+      storageGet(SHARED_KEYS).then(function (storage) {
+        var current = resolveStoredOptions(storage);
+        var patchInput = {};
+        for (var k in messageEvent) {
+          if (k !== 'name' && Object.prototype.hasOwnProperty.call(messageEvent, k)) {
+            patchInput[k] = messageEvent[k];
+          }
+        }
+        var result = WAISettingsSchema.validatePatch(patchInput, current, 'shared');
+        var finish = function () {
+          if (result.applied.length > 0) {
+            notifyWhatsAppTabs({
+              name: 'wai:optionsUpdated',
+              options: result.prefs,
+              patch: result.patch,
+            }, senderTabId);
+          }
+          callback({ ok: true, options: result.prefs, applied: result.applied, rejected: result.rejected });
+        };
+        if (result.applied.length > 0) {
+          storageSet(result.patch).then(finish);
+        } else {
+          finish();
+        }
+      });
+      return true;
     }
 
-    return true;
-});
+    if (messageEvent.name === 'getOptions') {
+      storageGet(SHARED_KEYS).then(function (storage) {
+        callback(resolveStoredOptions(storage));
+      });
+      return true;
+    }
 
-browser.action.onClicked.addListener(function(activeTab)
-{
-    browser.tabs.create({ url: "https://web.whatsapp.com" });
-});
+    if (messageEvent.name === 'resetOptions') {
+      var resetObj = Object.assign({}, SHARED_DEFAULTS);
+      storageSet(resetObj).then(function () {
+        notifyWhatsAppTabs({
+          name: 'wai:optionsUpdated',
+          options: resetObj,
+          patch: resetObj,
+        }, senderTabId);
+        callback(resetObj);
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'getInitialState') {
+      storageGet(SHARED_KEYS.concat(['contact_whitelist_rules', 'ephemeral_notes'])).then(function (storage) {
+        callback({
+          options: resolveStoredOptions(storage),
+          contactWhitelistRules: (storage && storage.contact_whitelist_rules) || {},
+          ephemeralNotes: (storage && storage.ephemeral_notes) || {},
+        });
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'getContactWhitelist') {
+      storageGet(['contact_whitelist_rules']).then(function (storage) {
+        callback((storage && storage.contact_whitelist_rules) || {});
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'setContactWhitelistRule') {
+      storageGet(['contact_whitelist_rules']).then(function (storage) {
+        var rules = Object.assign({}, (storage && storage.contact_whitelist_rules) || {});
+        var jid = WAIJidUtils.normalizeJid(messageEvent.jid);
+        var rule = messageEvent.rule;
+        if (jid && (rule === 'always' || rule === 'never' || rule === 'default')) {
+          if (rule === 'default') {
+            delete rules[jid];
+          } else {
+            rules[jid] = rule;
+          }
+          storageSet({ contact_whitelist_rules: rules }).then(function () {
+            notifyWhatsAppTabs({ name: 'wai:whitelistUpdated', rules: rules }, senderTabId);
+            callback(rules);
+          });
+        } else {
+          callback(rules);
+        }
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'getEphemeralNotes') {
+      storageGet(['ephemeral_notes']).then(function (storage) {
+        callback((storage && storage.ephemeral_notes) || {});
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'setEphemeralNote') {
+      storageGet(['ephemeral_notes']).then(function (storage) {
+        var notes = Object.assign({}, (storage && storage.ephemeral_notes) || {});
+        var jid = WAIJidUtils.normalizeJid(messageEvent.jid);
+        if (jid) {
+          if (messageEvent.note === null || messageEvent.note === undefined || messageEvent.note === '') {
+            delete notes[jid];
+          } else {
+            notes[jid] = String(messageEvent.note);
+          }
+        }
+        storageSet({ ephemeral_notes: notes }).then(function () {
+          notifyWhatsAppTabs({ name: 'wai:notesUpdated', notes: notes }, senderTabId);
+          callback(notes);
+        });
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'deleteEphemeralNote') {
+      storageGet(['ephemeral_notes']).then(function (storage) {
+        var notes = Object.assign({}, (storage && storage.ephemeral_notes) || {});
+        var jid = WAIJidUtils.normalizeJid(messageEvent.jid);
+        if (jid) delete notes[jid];
+        storageSet({ ephemeral_notes: notes }).then(function () {
+          notifyWhatsAppTabs({ name: 'wai:notesUpdated', notes: notes }, senderTabId);
+          callback(notes);
+        });
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'clearEphemeralNotes') {
+      storageSet({ ephemeral_notes: {} }).then(function () {
+        notifyWhatsAppTabs({ name: 'wai:notesUpdated', notes: {} }, senderTabId);
+        callback({});
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'getContactRules') {
+      storageGet(['contactRules']).then(function (storage) {
+        callback((storage && storage.contactRules) || {});
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'setContactRule') {
+      storageGet(['contactRules']).then(function (storage) {
+        var rules = (typeof applyContactRule === 'function')
+          ? applyContactRule((storage && storage.contactRules) || {}, messageEvent.jid, messageEvent.field, messageEvent.value)
+          : Object.assign({}, (storage && storage.contactRules) || {});
+        storageSet({ contactRules: rules }).then(function () {
+          callback(rules);
+        });
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'clearContactRules') {
+      storageGet(['contactRules']).then(function (storage) {
+        var rules = (typeof clearContactRules === 'function')
+          ? clearContactRules((storage && storage.contactRules) || {}, messageEvent.jids || [])
+          : {};
+        storageSet({ contactRules: rules }).then(function () {
+          callback(rules);
+        });
+      });
+      return true;
+    }
+
+    return false;
+  });
+
+  // Fallback click handler only when no default_popup is configured
+  try {
+    var manifestData = runtimeApi && typeof runtimeApi.getManifest === 'function' ? runtimeApi.getManifest() : null;
+    var hasPopup = Boolean(manifestData && manifestData.action && manifestData.action.default_popup);
+    if (!hasPopup && typeof browser !== 'undefined' && browser.action && browser.action.onClicked && tabsApi) {
+      browser.action.onClicked.addListener(function () {
+        tabsApi.create({ url: 'https://web.whatsapp.com' });
+      });
+    }
+  } catch (e) {}
+
+  // The scheduled-message outbox is not wired anywhere: the manifest does not grant
+  // "alarms", nothing enqueues messages, and no page script answers "sendScheduled".
+  // The pure queue lives in app/electron/scheduled_queue.js (and its Rust port) so a
+  // future wiring has a tested core; this background cannot send anything today.
+})();
