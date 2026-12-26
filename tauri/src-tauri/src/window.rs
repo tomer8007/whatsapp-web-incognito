@@ -632,12 +632,15 @@ fn set_background_mode(window: &WebviewWindow, background: bool) {
 
 /// Bring the main window back, from the tray or a second instance.
 pub fn show_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN_LABEL) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        set_background_mode(&window, false);
-        let _ = window.set_focus();
-    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(MAIN_LABEL) {
+            let _ = window.show();
+            let _ = window.unminimize();
+            set_background_mode(&window, false);
+            let _ = window.set_focus();
+        }
+    });
 }
 
 /// One-time hint for the tray-less close path. Electron shows the same kind of

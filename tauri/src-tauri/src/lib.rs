@@ -53,18 +53,22 @@ use tauri_plugin_notification::NotificationExt;
 pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(raw) = argv.iter().find(|a| deep_link::is_deep_link(a)) {
-                if let Some(target) = deep_link::build_deep_link_url(raw) {
-                    if let Some(window) = app.get_webview_window("main") {
-                        if let Ok(url) = url::Url::parse(&target) {
-                            let _ = window.navigate(url);
-                        }
-                        window::show_main(app);
-                        return;
+            let target = argv
+                .iter()
+                .find(|a| deep_link::is_deep_link(a))
+                .and_then(|raw| deep_link::build_deep_link_url(raw))
+                .and_then(|url| url::Url::parse(&url).ok());
+            // Runs on the zbus executor thread on Linux; GTK/GDK and webview
+            // calls must be dispatched onto the main thread.
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(url) = target {
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let _ = window.navigate(url);
                     }
                 }
-            }
-            window::show_main(app);
+                window::show_main(&handle);
+            });
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())

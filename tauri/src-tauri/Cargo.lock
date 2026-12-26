@@ -4086,7 +4086,7 @@ dependencies = [
 
 [[package]]
 name = "waincognito-tauri"
-version = "2.8.2"
+version = "3.0.2"
 dependencies = [
  "ashpd",
  "getrandom 0.3.4",
