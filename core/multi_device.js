@@ -324,66 +324,139 @@ function isWhatsAppAPINotReady(exception)
 // Signal related code
 //
 
+function makePqAddressKey(baseKey)
+{
+    var str = String(baseKey || "");
+    if (!str || str.indexOf("_pq.") > -1) return null;
+    if (/\.\d+$/.test(str)) return str.replace(/(\.\d+)$/, "_pq$1");
+    return str + "_pq";
+}
+
+function makePqAddressObject(baseAddr, pqKey)
+{
+    if (!baseAddr || typeof baseAddr != "object") return pqKey;
+    try
+    {
+        var clone = Object.assign(Object.create(Object.getPrototypeOf(baseAddr)), baseAddr);
+        if (typeof clone.name == "string" && !clone.name.endsWith("_pq")) clone.name = clone.name + "_pq";
+        clone.toString = function() { return pqKey; };
+        return clone;
+    }
+    catch (e)
+    {
+        return pqKey;
+    }
+}
+
+async function tryLoadSessionVariants(storage, baseAddr)
+{
+    var results = [];
+    var seenKeys = new Set();
+
+    async function probe(addr, labelKey)
+    {
+        if (!addr || seenKeys.has(labelKey)) return;
+        seenKeys.add(labelKey);
+        try
+        {
+            var sess = await storage.loadSession(addr);
+            if (sess != null)
+            {
+                results.push({ lidAddress: addr, addressKey: labelKey, sessionObject: sess });
+            }
+        }
+        catch (e) { /* try next variant */ }
+    }
+
+    var baseKey = String(baseAddr);
+    var pqKey = makePqAddressKey(baseKey);
+
+    // Prefer post-quantum (_pq) session when present, since upgraded contacts send on _pq even if an old classic session remains
+    if (pqKey)
+    {
+        await probe(pqKey, pqKey);
+        if (results.length == 0 && typeof baseAddr == "object")
+        {
+            await probe(makePqAddressObject(baseAddr, pqKey), pqKey);
+        }
+    }
+    await probe(baseAddr, baseKey);
+    return results;
+}
+
+async function loadCandidateSignalSessions(storage, api, address)
+{
+    var widAddress = api.WAWebWidFactory.createDeviceWidOrThrow(address);
+    var lidAddress = api.WAWebSignalCommonUtils.createSignalAddress(widAddress, false);
+    var sessions = await tryLoadSessionVariants(storage, lidAddress);
+    return { primaryAddress: lidAddress, sessions: sessions };
+}
+
 MultiDevice.signalDecryptWhisperMessage = async function(whisperMessageBuffer, storage, address)
 {
     var api = requireWhatsAppAPI();
-    var widAddress = api.WAWebWidFactory.createDeviceWidOrThrow(address);
-    var lidAddress = api.WAWebSignalCommonUtils.createSignalAddress(widAddress, false);
-    var sessionObject = await storage.loadSession(lidAddress);
-    if (sessionObject == null)
+    var loaded = await loadCandidateSignalSessions(storage, api, address);
+    var sessions = loaded.sessions;
+    if (sessions.length == 0)
     {
         console.error("Can't get session for " + address.toString());
         waDebugBreak();
+        throw new Error("Can't get session for " + address.toString());
     }
 
     var version = (new Uint8Array(whisperMessageBuffer))[0];
     var messageProto = whisperMessageBuffer.slice(1, whisperMessageBuffer.byteLength - 8);
     var whisperMessage = WhisperMessage.read(new Pbf(messageProto));
 
-    var chainKey = null; var chainCounter = -1; var messageKeys = {};
+    var lastException = null;
+    for (var s = 0; s < sessions.length; s++)
+    {
+        var sessionObject = sessions[s].sessionObject;
+        try
+        {
+            var chainKey = null; var chainCounter = -1; var messageKeys = {};
 
-    var recvChains = sessionObject.recvChains;
-    var chainIndex = recvChains.findIndex((e => isEqualArray(e.ratchetPubKey,whisperMessage.ephemeralKey)))
-    if (chainIndex != -1)
-    {
-        var currentChain = recvChains[chainIndex];
-        chainKey = currentChain.chainKey;
-        chainCounter = currentChain.nextMsgIndex;
-        messageKeys = currentChain.unusedMsgKeys;
-    }
-    else
-    {
-        // calculate new chain, see decryptMsgFromSession -> calculateRatchet, makeFreshRecvChain
-        var chainKeyData = await MultiDevice.calculateNewChainKey(sessionObject.rootKey, whisperMessage.ephemeralKey, 
-                                                                sessionObject.sendChain.ratchetKey.privateKey);
-        chainKey = chainKeyData.key;
-        chainCounter = chainKeyData.counter;
+            var recvChains = sessionObject.recvChains;
+            var chainIndex = recvChains.findIndex((e => isEqualArray(e.ratchetPubKey,whisperMessage.ephemeralKey)))
+            if (chainIndex != -1)
+            {
+                var currentChain = recvChains[chainIndex];
+                chainKey = currentChain.chainKey;
+                chainCounter = currentChain.nextMsgIndex;
+                messageKeys = currentChain.unusedMsgKeys;
+            }
+            else
+            {
+                // calculate new chain, see decryptMsgFromSession -> calculateRatchet, makeFreshRecvChain
+                var chainKeyData = await MultiDevice.calculateNewChainKey(sessionObject.rootKey, whisperMessage.ephemeralKey, 
+                                                                        sessionObject.sendChain.ratchetKey.privateKey);
+                chainKey = chainKeyData.key;
+                chainCounter = chainKeyData.counter;
+            }
+
+            var messageKey = await MultiDevice.signalGetMessageKey(chainKey, chainCounter, whisperMessage.counter, messageKeys);
+            var keys = await libsignal.HKDF.deriveSecrets(messageKey, new ArrayBuffer(32), "WhisperMessageKeys");
+            var plaintext = await libsignal.crypto.decrypt(keys[0], toArrayBuffer(whisperMessage.ciphertext), keys[2].slice(0, 16));
+            return plaintext;
+        }
+        catch (exception)
+        {
+            lastException = exception;
+        }
     }
 
-    var messageKey = await MultiDevice.signalGetMessageKey(chainKey, chainCounter, whisperMessage.counter, messageKeys);
-    var keys = await libsignal.HKDF.deriveSecrets(messageKey, new ArrayBuffer(32), "WhisperMessageKeys");
-
-    try
-    {
-        var plaintext = await libsignal.crypto.decrypt(keys[0], toArrayBuffer(whisperMessage.ciphertext), keys[2].slice(0, 16));
-        return plaintext;
-    }
-    catch (exception)
-    {
-        console.error("E2E plaintext decryption failed.")
-        waDebugBreak();
-        throw exception;
-    }
-    
+    console.error("E2E plaintext decryption failed.")
+    waDebugBreak();
+    throw lastException;
 }
 
 // decryptPkMsg
 MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMessageBuffer, storage, address)
 {
     var api = requireWhatsAppAPI();
-    var widAddress = api.WAWebWidFactory.createDeviceWidOrThrow(address);
-    var lidAddress = api.WAWebSignalCommonUtils.createSignalAddress(widAddress, false);
-    var sessionObject = await storage.loadSession(lidAddress);
+    var loaded = await loadCandidateSignalSessions(storage, api, address);
+    var lidAddress = loaded.sessions.length > 0 ? loaded.sessions[0].lidAddress : loaded.primaryAddress;
+    var sessionObject = loaded.sessions.length > 0 ? loaded.sessions[0].sessionObject : null;
 
     var version = (new Uint8Array(prekeyWhisperMessageBuffer))[0];
     var messageProto = prekeyWhisperMessageBuffer.slice(1, prekeyWhisperMessageBuffer.byteLength);
