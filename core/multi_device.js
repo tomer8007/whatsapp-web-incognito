@@ -474,12 +474,50 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
     var isNewSession = false;
     var messageKeys = {};
 
+    async function decryptWithChain(chainData, unusedKeys)
+    {
+        var messageKey = await MultiDevice.signalGetMessageKey(chainData.key, chainData.counter, whisperMessage.counter, unusedKeys);
+        var keys = await libsignal.HKDF.deriveSecrets(messageKey, new ArrayBuffer(32), "WhisperMessageKeys");
+        return await libsignal.crypto.decrypt(keys[0], toArrayBuffer(whisperMessage.ciphertext), keys[2].slice(0, 16));
+    }
+
+    async function deriveNewSessionChain()
+    {
+        if (!ourIdentityKey || !ourSignedKey || !prekeyMessage.baseKey || !prekeyMessage.identityKey)
+            throw new Error("Missing X3DH keys for new session decryption");
+
+        var sharedSecret = (ourEphemeralKey === undefined || prekeyMessage.baseKey === undefined) ?
+                            new Uint8Array(32 * 4) : new Uint8Array(32 * 5);
+        for (var i = 0; i < 32; i++) {
+            sharedSecret[i] = 0xff;
+        }
+
+        var ecRes = new Array();
+        ecRes[0] = await libsignal.Curve.async.calculateAgreement(prekeyMessage.baseKey, ourIdentityKey.privKey);
+        ecRes[1] = await libsignal.Curve.async.calculateAgreement(prekeyMessage.identityKey, ourSignedKey.privKey);
+        ecRes[2] = await libsignal.Curve.async.calculateAgreement(prekeyMessage.baseKey, ourSignedKey.privKey);
+        sharedSecret.set(new Uint8Array(ecRes[0]), 32 * 2);
+        sharedSecret.set(new Uint8Array(ecRes[1]), 32);
+        sharedSecret.set(new Uint8Array(ecRes[2]), 32 * 3);
+        if (ourEphemeralKey !== undefined && prekeyMessage.baseKey !== undefined) {
+            var ecRes4 = await libsignal.Curve.async.calculateAgreement(prekeyMessage.baseKey, ourEphemeralKey.privKey);
+            sharedSecret.set(new Uint8Array(ecRes4), 32 * 4);
+        }
+        var masterKey = await libsignal.HKDF.deriveSecrets(sharedSecret.buffer, new ArrayBuffer(32), "WhisperText");
+        var rootKey = masterKey[0];
+
+        // calculate new ratchet
+        sharedSecret = await libsignal.Curve.async.calculateAgreement(whisperMessage.ephemeralKey, ourSignedKey.privKey);
+        var keys = await libsignal.HKDF.deriveSecrets(sharedSecret, rootKey, "WhisperRatchet");
+        return {key: keys[1], counter: -1};
+    }
+
     // decryptMsgFromSession
     if (sessionObject)
     {
         // version 2
-        var recvChains = sessionObject.recvChains;
-        var chainIndex = recvChains.findIndex((e => isEqualArray(e.ratchetPubKey, whisperMessage.ephemeralKey)))
+        var recvChains = sessionObject.recvChains || [];
+        var chainIndex = recvChains.findIndex((e => isEqualArray(e.ratchetPubKey, whisperMessage.ephemeralKey)));
         if (chainIndex != -1)
         {
             var currentChain = recvChains[chainIndex];
@@ -488,45 +526,40 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
         }
         else
         {
-            console.warn("Could not find recevier chain for " + lidAddress.toString());
-            //debugger;
+            // Peer re-established a new Signal session (pkmsg) while an older session is still stored,
+            // or advanced the DH ratchet on the existing session. Try new X3DH session first, then DH ratchet.
+            isNewSession = true;
+            try
+            {
+                var newSessionChain = await deriveNewSessionChain();
+                return await decryptWithChain(newSessionChain, {});
+            }
+            catch (x3dhException)
+            {
+                if (sessionObject.rootKey && sessionObject.sendChain && sessionObject.sendChain.ratchetKey)
+                {
+                    var ratchetChain = await MultiDevice.calculateNewChainKey(
+                        sessionObject.rootKey,
+                        whisperMessage.ephemeralKey,
+                        sessionObject.sendChain.ratchetKey.privateKey
+                    );
+                    return await decryptWithChain(ratchetChain, {});
+                }
+                console.warn("Could not find receiver chain or establish new X3DH session for " + lidAddress.toString());
+                throw x3dhException;
+            }
         }
     }
     else
     {
         // new session, see decryptPkMsgWithNewSession, // initiateSessionIncoming
         isNewSession = true;
-        var sharedSecret = (ourEphemeralKey === undefined || prekeyMessage.baseKey === undefined) ? 
-                            sharedSecret = new Uint8Array(32 * 4) : new Uint8Array(32 * 5);
-        for (var i = 0; i < 32; i++) {
-            sharedSecret[i] = 0xff;
-        }
-    
-        var ecRes = new Array();
-        ecRes[0] = await libsignal.Curve.async.calculateAgreement(prekeyMessage.baseKey, ourIdentityKey.privKey);
-        ecRes[1] = await libsignal.Curve.async.calculateAgreement(prekeyMessage.identityKey, ourSignedKey.privKey);
-        ecRes[2] = await libsignal.Curve.async.calculateAgreement(prekeyMessage.baseKey, ourSignedKey.privKey);
-        sharedSecret.set(new Uint8Array(ecRes[0]), 32 * 2); sharedSecret.set(new Uint8Array(ecRes[1]), 32); sharedSecret.set(new Uint8Array(ecRes[2]), 32 * 3);
-        if (ourEphemeralKey !== undefined && prekeyMessage.baseKey !== undefined) {
-            var ecRes4 = await libsignal.Curve.async.calculateAgreement(prekeyMessage.baseKey, ourEphemeralKey.privKey);
-            sharedSecret.set(new Uint8Array(ecRes4), 32 * 4);
-        }
-        var masterKey = await libsignal.HKDF.deriveSecrets(sharedSecret.buffer, new ArrayBuffer(32), "WhisperText");
-        var rootKey = masterKey[0];
-    
-        // calculate new ratchet
-        sharedSecret = await libsignal.Curve.async.calculateAgreement(whisperMessage.ephemeralKey, ourSignedKey.privKey);
-        var keys = await libsignal.HKDF.deriveSecrets(sharedSecret, rootKey, "WhisperRatchet");
-        var chainKey = keys[1];
-
-        chainKeyData = {key: chainKey, counter: -1};
+        chainKeyData = await deriveNewSessionChain();
     }
 
-    var messageKey = await MultiDevice.signalGetMessageKey(chainKeyData.key, chainKeyData.counter, whisperMessage.counter, messageKeys);
-    var keys = await libsignal.HKDF.deriveSecrets(messageKey, new ArrayBuffer(32), "WhisperMessageKeys");
     try
     {
-        var plaintext = await libsignal.crypto.decrypt(keys[0], toArrayBuffer(whisperMessage.ciphertext), keys[2].slice(0, 16));
+        var plaintext = await decryptWithChain(chainKeyData, messageKeys);
         return plaintext;
     }
     catch (exception)
@@ -536,8 +569,6 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
         waDebugBreak();
         throw exception;
     }
-    // plaintext makes sense? good.
-    return plaintext;
         
 }
 
