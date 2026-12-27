@@ -4,14 +4,37 @@
 
 window.WAIncognitoOptions = window.WAIncognitoOptions || defaultOptions();
 
-// Tell the isolated world (ui.js) that this listener side is ready, so it sends the options and contact rules again
-// (the first push may have happened before our listeners existed).
-setTimeout(function() { try { document.dispatchEvent(new CustomEvent('waIncognitoPageReady')); } catch (e) { /* best effort */ } }, 0);
-
 document.addEventListener('onMainUIReady', function (e)
 {
-    setTimeout(exposeWhatsAppAPI, 100);
+    lazyWhatsAppAPI();
+    if (window.WAIncognitoOptions.removeForwardedTag === true) installForwardingHook();
 });
+
+let forwardingHookInstalled = false;
+function installForwardingHook()
+{
+    if (forwardingHookInstalled) return;
+    try
+    {
+        const action = require("WAWebSendMsgChatAction");
+        const send = action.addAndSendMsgToChat;
+        if (typeof send !== "function") return;
+        function sendMessage(...args)
+        {
+            const message = args[1];
+            if (window.WAIncognitoOptions.removeForwardedTag === true && message?.isForwarded === true &&
+                !message.forwardedNewsletterMessageInfo && !message.forwardedAiBotMessageInfo &&
+                ["chat", "image", "video", "audio", "ptt", "document", "sticker"].includes(message.type))
+            {
+                args[1] = { ...message, isForwarded: false, forwardingScore: 0, forwardReachScore: undefined };
+            }
+            return send.apply(this, args);
+        }
+        action.addAndSendMsgToChat = sendMessage;
+        forwardingHookInstalled = action.addAndSendMsgToChat === sendMessage;
+    }
+    catch (error) { console.warn("WAIncognito: Could not install forwarding hook", error); }
+}
 
 //
 // Popup animations. Velocity only exists in this world, so the isolated world (core/modal.js, WAMotion) tags the element with
@@ -19,6 +42,7 @@ document.addEventListener('onMainUIReady', function (e)
 // When an "out" animation ends, waIncognitoAnimationDone lets the isolated world remove the element (it also has a timeout).
 //
 var WAM_EASING = [.1, .82, .25, 1];
+var WAM_DURATION_MS = 270;
 
 function wamAnimationTarget(e)
 {
@@ -46,14 +70,13 @@ function wamAnimate(e, opening, isDialog)
             // the same style as master's options menu: opacity only (the bundled Velocity 2 does not apply "scale" anyway)
             var dialog = element.querySelector(".wam-dialog");
             var to = opening ? { opacity: [1, 0] } : { opacity: [0, 1] };
-            if (dialog) Velocity(dialog, to, { defaultDuration: 100, easing: WAM_EASING });
-            Velocity(element, to, opening ? { defaultDuration: 100, easing: WAM_EASING } : { defaultDuration: 100, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
+            if (dialog) Velocity(dialog, to, { duration: WAM_DURATION_MS, easing: WAM_EASING });
+            Velocity(element, to, opening ? { duration: WAM_DURATION_MS, easing: WAM_EASING } : { duration: WAM_DURATION_MS, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
         }
         else
         {
-            // exactly master's values
             Velocity(element, opening ? { scale: [1, 0], opacity: [1, 0] } : { scale: [0, 1], opacity: [0, 1] },
-                     opening ? { defaultDuration: 100, easing: WAM_EASING } : { defaultDuration: 100, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
+                     opening ? { duration: WAM_DURATION_MS, easing: WAM_EASING } : { duration: WAM_DURATION_MS, easing: WAM_EASING, complete: function() { wamAnimationDone(target.id); } });
         }
     }
     catch (exception)
@@ -72,7 +95,7 @@ document.addEventListener('waIncognitoDiagnosticsRequest', function (e)
 {
     var data = JSON.parse(e.detail);
     var results = [];
-    try { results = Diagnostics.run(); } catch (exception) { console.error(exception); }
+    try { registerCoreDiagnostics(); results = Diagnostics.run(); } catch (exception) { console.error(exception); }
     document.dispatchEvent(new CustomEvent('waIncognitoDiagnosticsResult', { detail: JSON.stringify({messageID: data.messageID, results: results}) }));
 });
 
@@ -95,6 +118,7 @@ document.addEventListener('onOptionsUpdate', function (e)
 
     // the full options object (some updates only carry the changed keys, so merge)
     window.WAIncognitoOptions = Object.assign(window.WAIncognitoOptions || defaultOptions(), options);
+    if (options.removeForwardedTag === true && window.WhatsAppAPI) installForwardingHook();
 
     if ('sendLaterEnabled' in options && !options.sendLaterEnabled)
     {
@@ -106,33 +130,17 @@ document.addEventListener('onOptionsUpdate', function (e)
     if ('readConfirmationsHook' in options) readConfirmationsHookEnabled = options.readConfirmationsHook;
     if ('onlineUpdatesHook' in options) onlineUpdatesHookEnabled = options.onlineUpdatesHook;
     if ('typingUpdatesHook' in options) typingUpdatesHookEnabled = options.typingUpdatesHook;
-    if ('safetyDelay' in options) safetyDelay = options.safetyDelay;
     if ('saveDeletedMsgs' in options) saveDeletedMsgsHookEnabled = options.saveDeletedMsgs;
     if ('saveDeletedMsgs' in options && optionsReceivedAt == null) optionsReceivedAt = Date.now(); // a full options object, not a partial update
     if ('showDeviceTypes' in options) showDeviceTypesEnabled = options.showDeviceTypes;
     if ('autoReceiptOnReplay' in options) autoReceiptOnReplay = options.autoReceiptOnReplay;
     if ('allowStatusDownload' in options) allowStatusDownload = options.allowStatusDownload;
 
+    if (!("readConfirmationsHook" in options)) return;
     // update graphics
-    var safetyDelayPanel = document.getElementById("incognito-safety-delay-option-panel");
-    var safetyDelayPanelExpectedHeight = 42; // be careful with this
-    if (readConfirmationsHookEnabled)
+    setGlobalColorVaraibleString("--WDS-persistent-always-branded", readConfirmationsHookEnabled ? 'rgba(9, 210, 97, 0.3)' : 'rgba(9, 210, 97, 1)');
+    if (!readConfirmationsHookEnabled)
     {
-        // set unread counters to transperent
-        setGlobalColorVaraibleString("--WDS-persistent-always-branded", 'rgba(9, 210, 97, 0.3)');
-        if (safetyDelayPanel != null)
-        {
-            Velocity(safetyDelayPanel, { height: safetyDelayPanelExpectedHeight, opacity: 0.8, marginTop: 0 }, { defaultDuration: 200, easing: [.1, .82, .25, 1] });
-        }
-    }
-    else
-    {
-        // set unread counters to solid
-        setGlobalColorVaraibleString("--WDS-persistent-always-branded", 'rgba(9, 210, 97, 1)');
-        if (safetyDelayPanel != null)
-        {
-            Velocity(safetyDelayPanel, { height: 0, opacity: 0, marginTop: -10 }, { defaultDuration: 200, easing: [.1, .82, .25, 1] });
-        }
         var warningMessage = document.getElementsByClassName("incognito-message").length > 0 ?
             document.getElementsByClassName("incognito-message")[0] : null;
         if (warningMessage != null)
@@ -176,8 +184,7 @@ document.addEventListener("waIncognitoScheduledReceipts", function(e)
 
 document.addEventListener('onReadConfirmationBlocked', async function (e)
 {
-    var blockedJid = e.detail;
-    var blockedUser = blockedJid.substring(0, blockedJid.indexOf("@"));
+    var blockedJid = normalizeJID(e.detail);
 
     var chat = await getChatByJID(blockedJid);
     if (!chat) 
@@ -186,35 +193,27 @@ document.addEventListener('onReadConfirmationBlocked', async function (e)
         return;
     }
 
-    if (readConfirmationsHookEnabled && safetyDelay > 0 && chatMatchesJid(chat, blockedJid))
-    {
-        markChatAsPendingReciptsSending(chat);
-    }
-    else if ((readConfirmationsHookEnabled || NodeHandler.isBlockedForContact(blockedJid, "readReceipts", false)) && chatMatchesJid(chat, blockedJid))
-    {
-        markChatAsBlocked(chat);
-    }
-    else
-    {
-        console.warn("WAIncognito: Could not find chat for JID " + blockedJid);
-    }
+    if (!chatMatchesJid(chat, blockedJid)) return;
+    markChatAsBlocked(chat);
 
-    if (!(chat.id in blockedChats))
-    {
-        // window.WhatsAppAPI.UI.scrollChatToBottom(chat);
-    }
-
-    blockedChats[chat.id] = chat;
-
+    const aliases = new Set([normalizeJID(chat.id.toString()), getJidOfChat(chat), blockedJid]);
+    const previousAliases = blockedChats.get(getJidOfChat(chat));
+    if (previousAliases)
+        for (const alias of previousAliases) aliases.add(alias);
+    for (const alias of aliases) blockedChats.set(alias, aliases);
 });
 
-document.addEventListener('onPaneChatOpened', function (e)
+document.addEventListener('onPaneChatOpened', function ()
 {
-    var chat = getCurrentChat();
-    chats[chat.id] = chat;
-    if (chat && chat.id in blockedChats)
+    if (!window.WhatsAppAPI?.ChatCollection) return;
+    const chat = getCurrentChat();
+    if (chat && isChatBlocked(getJidOfChat(chat)))
     {
-        setTimeout(function () { markChatAsBlocked(chat); }, 200);
+        setTimeout(function ()
+        {
+            if (NodeHandler.isBlockedForContact(getJidOfChat(chat), "readReceipts", readConfirmationsHookEnabled) && getCurrentChat() === chat && isChatBlocked(getJidOfChat(chat)))
+                markChatAsBlocked(chat);
+        }, 200);
     }
 });
 
@@ -253,7 +252,7 @@ document.addEventListener('onDropdownOpened', function (e)
     {
         var name = props.chat.name;
         var formattedName = props.chat.contact.name;
-        var jid = getJidOfChat(chat);
+        var jid = getJidOfChat(props.chat);
         var lastMessageIndex = props.chat.lastReceivedKey.id;
         var unreadCount = props.chat.unreadCount;
         var isGroup = props.chat.isGroup;
@@ -288,53 +287,51 @@ function announceReceiptsSent(chat, jid)
 document.addEventListener('sendReadConfirmation', async function (e)
 {
     var data = JSON.parse(e.detail);
-    var messageIndex = data.index != undefined ? data.index : data.lastMessageIndex;
-    var messageID = data.jid + messageIndex;
+    const jid = normalizeJID(data.jid);
+    const chat = await getChatByJID(jid);
+    if (!chat) return;
+    const chatJid = getJidOfChat(chat);
 
-    var chat = await getChatByJID(data.jid);
-    // afterAvailable: false makes WhatsApp send now. By default it waits for the stream to become "available" again (it is not while
-    // the user is idle), resolves at once, and sends the receipt later, when our exception is gone and the receipt would be blocked.
-    var chatContainer = {chat: chat, afterAvailable: false};
-
-    // add an exception and remove it after a short time at any case
-    var exceptionJid = normalizeJID(data.jid);
-    exceptionsList.push(exceptionJid);
-    setTimeout(function() { exceptionsList = exceptionsList.filter(i => i !== exceptionJid); }, 2000);
-    
-    // sendSeen must be called right here, before the unread counter is lowered below: it only sends a receipt for chats that
-    // still have unread messages. (A throw becomes a rejected promise; nothing after this depends on the send result.)
-    var hadUnread = !!(chat && chat.unreadCount > 0); // without unread messages sendSeen sends nothing
-    var seenPromise;
-    try { seenPromise = Promise.resolve(WhatsAppAPI.Seen.sendSeen(chatContainer)); }
-    catch (exception) { seenPromise = Promise.reject(exception); }
-    seenPromise.then(result =>
+    const aliases = blockedChats.get(jid) ?? blockedChats.get(chatJid);
+    const receiptJids = new Set([jid, chatJid, normalizeJID(chat.id.toString()), ...(aliases ?? [])]);
+    const exception = { expiresAt: Date.now() + 2000 };
+    function expireException()
     {
-        // TODO: remove the old blinking chats code
-        if (data.jid in blinkingChats)
-        {
-            clearInterval(blinkingChats[data.jid]["timerID"]);
-            delete blinkingChats[data.jid];
-        }
-        if (data.jid in blockedChats)
-        {
-            delete blockedChats[data.jid];
-        }
-        // the receipts of this chat went out: its scheduled blue ticks (isolated world) are not needed any more
-        if (hadUnread) announceReceiptsSent(chat, data.jid);
-    }).catch(function() { console.warn("WAIncognito: sending the read receipt failed"); });
+        for (const receiptJid of receiptJids)
+            if (readReceiptExceptions.get(receiptJid) === exception) readReceiptExceptions.delete(receiptJid);
+    }
+    const expiryTimer = setTimeout(expireException, 2000);
+    for (const receiptJid of receiptJids) readReceiptExceptions.set(receiptJid, exception);
+    const unreadCount = chat.unreadCount;
+    try
+    {
+        const marked = await window.WhatsAppAPI.Seen.sendSeen({ chat, afterAvailable: false });
+        if (marked === false || (unreadCount > 0 && chat.unreadCount >= unreadCount))
+            throw new Error("WhatsApp did not update the unread count");
+    }
+    catch (error)
+    {
+        clearTimeout(expiryTimer);
+        expireException();
+        console.warn("WAIncognito: Could not send read receipt", error);
+        return;
+    }
 
-    if (chat) chat.unreadCount -= data.unreadCount;
+    if (aliases)
+        for (const alias of aliases)
+            if (blockedChats.get(alias) === aliases) blockedChats.delete(alias);
+
+    // The receipts of this chat went out, so the isolated world can cancel its manual scheduled blue ticks.
+    if (unreadCount > 0) announceReceiptsSent(chat, jid);
 
     // animate out the incognito message
-    var warningMessage = document.getElementsByClassName("incognito-message").length > 0 ? document.getElementsByClassName("incognito-message")[0] : null;
-    if (warningMessage != null && String(warningMessage.messageID || "").startsWith(data.jid))
+    const warningMessage = document.getElementsByClassName("incognito-message")[0];
+    if (warningMessage?.messageID?.startsWith(chatJid))
     {
         Velocity(warningMessage, { height: 0, opacity: 0, marginTop: 0, marginBottom: 0 }, { defaultDuration: 300, easing: [.1, .82, .25, 1] });
         setTimeout(function() {warningMessage.remove();}, 300);
     }
 
-    //var node = ["action",{"type":"set","epoch":"30"},[["read",{"jid":data.jid,"index":data.index,"owner":"false","count":data.unreadCount.toString()},null]]];
-    //WACrypto.sendNode(node);
 });
 
 // A scheduled blue tick is due (core/receipt_scheduler.js, isolated world). Uses the newest state of the chat.
@@ -353,70 +350,122 @@ document.addEventListener("sendReadConfirmationForJid", async function(e)
     document.dispatchEvent(new CustomEvent('sendReadConfirmation', { detail: JSON.stringify(payload) }));
 });
 
-document.addEventListener("getDeletedMessageByID", async function(e) 
+// Cancel the event if we blocked this message's deletion in this tab, so the UI can mark it before consulting the archive.
+document.addEventListener("checkBlockedRevoke", function(event)
 {
-    var data = JSON.parse(e.detail);
-    var msgID = data.messageID;
-
-    // A message whose revoke we blocked this page load is marked even if its original is not in the DB (yet)
-    var blockedRevoke = typeof blockedRevokedIds != "undefined" && blockedRevokedIds.has(String(msgID));
-
-    if (window.deletedMessagesDB == null)
-    {
-        if (blockedRevoke) document.dispatchEvent(new CustomEvent("onDeletedMessageReceived", {detail: JSON.stringify({messageData: undefined, blockedRevoke: true, messageID: msgID})}));
-        return;
-    }
-
-    var transcation = window.deletedMessagesDB.transaction('msgs', "readonly");
-    var msgsStore = transcation.objectStore("msgs");
-
-    // search the message ID in both the original message ID and the revoked message ID
-    let requestByID = msgsStore.get(msgID);
-    
-    requestByID.onsuccess = (e) =>
-    {
-        var messageData = requestByID.result;
-        if (messageData)
-        {
-            document.dispatchEvent(new CustomEvent("onDeletedMessageReceived", {detail: JSON.stringify({messageData: messageData, messageID: msgID})}));
-            return;
-        }
-
-        // Did not find the message data by revoked message ID. try by original message ID
-        var originalIDIndex = msgsStore.index('originalID_index');
-        var requestByOriginalID = originalIDIndex.get(msgID);
-        requestByOriginalID.onsuccess = (e) =>
-        {
-            var messageData = requestByOriginalID.result;
-
-            document.dispatchEvent(new CustomEvent("onDeletedMessageReceived", {detail: JSON.stringify({messageData: messageData, blockedRevoke: blockedRevoke, messageID: msgID})}));
-        }
-    }
-    
-});
-
-// The status viewer asks whether the status on screen was deleted by its sender and is in the archive
-document.addEventListener("waIncognitoStatusCheck", async function(e)
-{
-    var data = JSON.parse(e.detail);
-    var reply = { messageID: data.messageID, archived: false };
+    if (typeof event.detail !== "string" || typeof blockedRevokedIds === "undefined") return;
     try
     {
-        var viewer = document.querySelector("[data-animate-status-viewer]");
-        var fiberKey = viewer ? Object.keys(viewer).find(function(key) { return key.startsWith("__reactFiber$"); }) : null;
-        var statusId = fiberKey ? findStatusMessageIdInFiber(viewer[fiberKey]) : null;
-        if (statusId)
+        const messageID = JSON.parse(event.detail)?.messageID;
+        if (typeof messageID === "string" && blockedRevokedIds.has(messageID)) event.preventDefault();
+    }
+    catch {}
+});
+
+let revokeMessageCollection;
+document.addEventListener("checkRevokedMessage", function(event)
+{
+    if (typeof event.detail !== "string") return;
+    try
+    {
+        const dataID = JSON.parse(event.detail)?.dataID;
+        if (typeof dataID !== "string") return;
+        revokeMessageCollection ??= require("WAWebCollections")?.Msg;
+        // shortcut: check the in-memory collection, add a keyed fallback if rendered revokes can miss the cache.
+        if (revokeMessageCollection?.get(dataID)?.type === "revoked") event.preventDefault();
+    }
+    catch {}
+});
+
+const blockedStatusDeletions = new Set();
+
+function recordBlockedStatusDeletion(id)
+{
+    if (blockedStatusDeletions.has(id)) return;
+    blockedStatusDeletions.add(id);
+    // shortcut: keep 1,000 revokes in the current tab, use an archive if reload persistence is needed.
+    if (blockedStatusDeletions.size > 1000)
+        blockedStatusDeletions.delete(blockedStatusDeletions.values().next().value);
+    document.dispatchEvent(new CustomEvent("onStatusDeletionBlocked"));
+}
+
+function statusMessageId(key)
+{
+    if (typeof key === "string")
+        return /^(?:true|false)_status@broadcast_(.+?)(?:_[^_]+@[^_]+)?$/.exec(key)?.[1];
+    if (key?.remote?.toString() === "status@broadcast" && typeof key.id === "string")
+        return key.id;
+}
+
+function statusMessageFromProps(props)
+{
+    return props?.msg ?? props?.message ?? props?.statusMessage ?? props?.statusMsg ?? props?.currentMsg;
+}
+
+document.addEventListener("getStatusViewerInfo", function (event)
+{
+    const node = event.target;
+    const viewer = node.closest?.('[data-animate-status-viewer], [data-testid="status-video"]');
+    if (!viewer) return;
+
+    let id = statusMessageId(node.closest("[data-id]")?.getAttribute("data-id"));
+    let name;
+    let timestamp;
+    let mimeType;
+    for (const element of node === viewer ? [node] : [node, viewer])
+    {
+        const fiberKey = Object.keys(element).find(key => key.startsWith("__reactFiber$"));
+        let fiber = element[fiberKey];
+        // shortcut: check nearby React props, use a stable viewer API if WhatsApp exposes one.
+        for (let depth = 0; fiber && depth < 16 && (!id || !name || !timestamp || !mimeType); depth++, fiber = fiber.return)
         {
-            statusViewerIdResolutions++;
-            reply.archived = await isMessageArchived(statusId);
+            const props = fiber.memoizedProps;
+            const message = statusMessageFromProps(props);
+            const messageId = statusMessageId(message?.id ?? message?.__x_id) ?? message?.id?.id;
+            id ??= messageId ?? statusMessageId(props?.msgKey) ?? statusMessageId(props?.msgId);
+            if (messageId && messageId === id)
+            {
+                const sentAt = message.t ?? message.__x_t;
+                if (Number.isFinite(sentAt) && sentAt > 0) timestamp ??= sentAt;
+                const format = message.mimetype ?? message.__x_mimetype ?? message.mediaData?.mimetype;
+                if (typeof format === "string" && format) mimeType ??= format;
+            }
+            const contact = props?.contact ?? props?.status?.contact ?? props?.initialStatus?.contact;
+            const displayName = contact?.formattedName ?? contact?.name ?? contact?.pushname;
+            if (!name && typeof displayName === "string") name = displayName;
         }
     }
-    catch (exception)
+
+    if (!id && node === viewer && blockedStatusDeletions.size)
     {
-        console.warn("WAIncognito: status check failed");
+        // shortcut: text statuses have no media element, inspect the viewer's first 200 fibers until it exposes the active ID.
+        const fiberKey = Object.keys(viewer).find(key => key.startsWith("__reactFiber$"));
+        const child = viewer[fiberKey]?.child;
+        const pending = child ? [child] : [];
+        for (let count = 0; pending.length && count < 200; count++)
+        {
+            const fiber = pending.pop();
+            const props = fiber.memoizedProps;
+            const message = statusMessageFromProps(props);
+            const candidate = statusMessageId(message?.id ?? message?.__x_id) ?? statusMessageId(props?.msgKey) ?? statusMessageId(props?.msgId);
+            if (candidate && id && candidate !== id)
+            {
+                id = undefined;
+                break;
+            }
+            id ??= candidate;
+            if (fiber.sibling) pending.push(fiber.sibling);
+            if (fiber.child) pending.push(fiber.child);
+        }
+        if (pending.length) id = undefined;
     }
-    document.dispatchEvent(new CustomEvent("waIncognitoStatusCheckResult", { detail: JSON.stringify(reply) }));
+
+    if (id && typeof statusViewerIdResolutions !== "undefined") statusViewerIdResolutions++;
+    document.dispatchEvent(new CustomEvent("onStatusViewerInfo", {
+        detail: JSON.stringify({ id, name, timestamp, mimeType, deleted: Boolean(id && blockedStatusDeletions.has(id)) })
+    }));
 });
+
 
 // Disappearing messages saved for a chat (core/ephemeral_keeper.js): the list, and the media of one of them
 document.addEventListener("getEphemeralForChat", async function(e)
@@ -482,132 +531,21 @@ document.addEventListener("getEditHistory", async function(e)
     document.dispatchEvent(new CustomEvent("onEditHistoryReceived", { detail: JSON.stringify(reply) }));
 });
 
-document.addEventListener("getDeviceTypeForMessage", async function(e)
+document.addEventListener("getDeviceTypeForMessage", function(e)
 {
     var data = JSON.parse(e.detail);
     var msgID = data.messageID;
     var deviceType = null;
 
-    if (deviceTypesPerMessage[msgID] != undefined && NodeHandler.contactToggle(data.chatJid, "showDeviceTypes", showDeviceTypesEnabled))
-        deviceType = deviceTypesPerMessage[msgID];
+    if (typeof deviceTypesPerMessage !== "undefined" && NodeHandler.contactToggle(data.chatJid, "showDeviceTypes", showDeviceTypesEnabled))
+        deviceType = deviceTypesPerMessage.get(msgID);
 
-    setTimeout(function()
-    {
-        document.dispatchEvent(new CustomEvent("onDeviceTypeReceived", {detail: JSON.stringify({deviceType: deviceType, messageID: msgID})}));
-    }, 20);
+    document.dispatchEvent(new CustomEvent("onDeviceTypeReceived", {detail: JSON.stringify({deviceType: deviceType, messageID: msgID})}));
 });
-
-function markChatAsPendingReciptsSending(chat)
-{
-    if (chat.pendingSeenCount != 0) chat.pendingSeenCount = 0;
-
-    if (chat.unreadCount == 0)
-    {
-        return;
-    }
-
-    var currentChat = getCurrentChat();
-    if (currentChat.id.user != chat.id.user) 
-    {
-        return;
-    }
-
-    var messageID = getJidOfChat(chat) + chat.lastReceivedKey.id;
-    var previousMessage = document.getElementsByClassName("incognito-message").length > 0 ? 
-                            document.getElementsByClassName("incognito-message")[0] : null;
-    var seconds = safetyDelay;
-
-    var chatWindow = getCurrentChatPanel();
-
-    if (chatWindow != null && chat.unreadCount > 0 && (previousMessage == null || previousMessage.messageID != messageID))
-    {
-        if (chat.id in blinkingChats)
-        {
-            seconds = blinkingChats[chat.id]["time"];
-            clearInterval(blinkingChats[chat.id]["timerID"]);
-        }
-
-        // make a warning message at the chat panel
-        var warningMessage = document.createElement('div');
-        warningMessage.setAttribute('class', 'incognito-message middle');
-        warningMessage.textContent = t("receipt.sending", { n: seconds });
-        warningMessage.messageID = messageID;
-
-        var cancelButton = document.createElement('div');
-        cancelButton.setAttribute('class', 'incognito-cancel-button');
-        cancelButton.textContent = t("common.cancel");
-        warningMessage.appendChild(cancelButton);
-
-        // insert it under the unread counter, or at the end of the chat panel
-        var parent = document.getElementsByClassName(UIClassNames.INNER_CHAT_PANEL_CLASS)[0];
-        if (previousMessage != null)
-            parent.removeChild(previousMessage);
-        var unreadMarker = getUnreadMarkerElement(parent);
-        if (unreadMarker != null)
-            unreadMarker.parentNode.insertBefore(warningMessage, unreadMarker.nextSibling);
-        else
-        {
-            warningMessage.setAttribute('class', 'incognito-message');
-            parent.appendChild(warningMessage);
-        }
-        Velocity(warningMessage, { height: warningMessage.clientHeight, opacity: 1, marginTop: [12, 0], marginBottom: [12, 0] },
-            { defaultDuration: 400, easing: [.1, .82, .25, 1] });
-
-        var blockedChatElem = findChatEntryElementForJID(chat.id);
-
-        function makeUnreadCounterBlink()
-        {
-            chat.pendingSeenCount = 0;
-    
-            if (blockedChatElem != null)
-            {
-                var unreadCounter = blockedChatElem.querySelector("html[dir] ." + UIClassNames.UNREAD_COUNTER_CLASS);
-                if (unreadCounter != null)
-                {
-                    unreadCounter.classList.add("blinking");
-                }
-            }
-        }
-    
-        makeUnreadCounterBlink();
-        setTimeout(makeUnreadCounterBlink, 200); // for multi-device pendingSeenCount
-
-        var id = setInterval(function ()
-        {
-            chat.pendingSeenCount = 0;
-
-            seconds--;
-            if (seconds > 0)
-            {
-                warningMessage.firstChild.textContent = t("receipt.sending", { n: seconds });
-                blinkingChats[chat.id] = { timerID: id, time: seconds, chat: chat };
-            }
-            else
-            {
-                // time's up, sending receipt
-                clearInterval(id);
-                var data = { jid: getJidOfChat(chat), index: chat.lastReceivedKey.id, fromMe: chat.lastReceivedKey.fromMe, unreadCount: chat.unreadCount };
-                document.dispatchEvent(new CustomEvent('sendReadConfirmation', { detail: JSON.stringify(data) }));
-
-                var unreadCounter = blockedChatElem.querySelector("html[dir] ." + UIClassNames.UNREAD_COUNTER_CLASS);
-                unreadCounter.className = unreadCounter.className.replace("blocked-color", "").replace("blinking", "");
-            }
-        }, 1000);
-
-        blinkingChats[chat.id] = { timerID: id, time: seconds, chat: chat };
-
-        cancelButton.onclick = function ()
-        {
-            clearInterval(id);
-            delete blinkingChats[chat.id];
-
-            markChatAsBlocked(chat);
-        };
-    }
-}
 
 function markChatAsBlocked(chat)
 {
+    if (!chat.lastReceivedKey) return;
     if (chat.unreadCount == 0 && chat.pendingSeenCount == 0)
     {
         // console.log("WAIncognito: Not marking chat " + getJidOfChat(chat) + " as blocked because unread count is 0");
@@ -617,7 +555,7 @@ function markChatAsBlocked(chat)
     var currentChat = getCurrentChat();
     var messageID = getJidOfChat(chat) + chat.lastReceivedKey.id;
 
-    if (currentChat.id.user == chat.id.user)
+    if (currentChat?.id.user == chat.id.user)
     {
         //
         // Create a "receipts blocked" warning if needed
@@ -685,7 +623,8 @@ function markChatAsBlocked(chat)
         // Put that warning in the chat panel, under the unread counter or at the bottom
         //
 
-        var innerChatPanel = document.getElementsByClassName(UIClassNames.INNER_CHAT_PANEL_CLASS)[0];
+        var innerChatPanel = document.querySelector('[data-testid="conversation-panel-messages"]') || document.getElementsByClassName(UIClassNames.INNER_CHAT_PANEL_CLASS)[0];
+        if (!innerChatPanel) return;
         var unreadMarker = getUnreadMarkerElement(innerChatPanel);
         if (unreadMarker != null)
             unreadMarker.parentNode.insertBefore(warningMessage, unreadMarker.nextSibling);
@@ -704,8 +643,6 @@ function markChatAsBlocked(chat)
     // turn the unread counter of the chat to red
     //
 
-    var chatUnreadRead = chat.unreadCount;
-    
     function markUnreadCounter()
     {
         var blockedChatElem = findChatEntryElementForJID(chat.id);
@@ -724,7 +661,7 @@ function markChatAsBlocked(chat)
     
 
     // if it didn't exist previously, animate it in
-    if (blockedChats[chat.id] == undefined || warningWasEmpty)
+    if (warningMessage && (!isChatBlocked(getJidOfChat(chat)) || warningWasEmpty))
         Velocity(warningMessage, { scaleY: [1, 0], opacity: [1, 0] }, { defaultDuration: 400, easing: [.1, .82, .25, 1] });
 
     if (warningMessage)

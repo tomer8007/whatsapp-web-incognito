@@ -1775,16 +1775,14 @@ WACopiedModules[229079] = (e, thiz, findModule)=>{
     }),
     thiz.decimalStringToLongInt = function(e) {
         if (!/^-?\d+$/.test(e))
-            throw __LOG__(2)`"${e}" is not a valid decimal string`,
-            new Error("decimalStringToLongInt is given an invalid decimal string");
+            throw new Error("decimalStringToLongInt is given an invalid decimal string");
         const t = "-" === e[0]
           , n = e.replace(/^-?0*/, "")
           , i = n.length;
         if (i < 16 || 16 === i && n <= "9007199254740991")
             return t ? -Number(n) : Number(n);
         if (i > 20 || 20 === i && n > "18446744073709551615" || t && (i > 19 || 19 === i && n > "9223372036854775807"))
-            throw __LOG__(2)`"${e}" is over 64 bits`,
-            new Error("decimalStringToHexLong is given value over 64 bits");
+            throw new Error("decimalStringToHexLong is given value over 64 bits");
         let a = 0
           , o = 0;
         for (let e = 0; e < i; e++)
@@ -1833,8 +1831,7 @@ WACopiedModules[229079] = (e, thiz, findModule)=>{
     thiz.numberOrThrowIfTooLarge = i;
     function i(e) {
         if ("number" != typeof e)
-            throw __LOG__(2)`${e} is not a safe integer`,
-            new Error("numberOrThrowIfTooLarge is given a non-safe integer");
+            throw new Error("numberOrThrowIfTooLarge is given a non-safe integer");
         return e
     }
     thiz.maybeNumberOrThrowIfTooLarge = e=>null == e ? e : i(e)
@@ -1959,8 +1956,7 @@ WACopiedModules[716358] = (e, thiz, findModule)=>
     thiz.decodeStanza = function(stanzaBuffer, decompressFunction) {
         const binaryStream = new binaryStreamModule.Binary(stanzaBuffer);
         if (2 & binaryStream.readUint8())
-            return __LOG__(2)`Decoding compressed stanza`,
-            decompressFunction(binaryStream.readByteArray()).then(
+            return decompressFunction(binaryStream.readByteArray()).then(
                 (buffer=>decodeStanzaReal(new binaryStreamModule.Binary(buffer))));
 
         return Promise.resolve(decodeStanzaReal(binaryStream))

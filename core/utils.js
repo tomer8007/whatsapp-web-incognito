@@ -43,15 +43,6 @@ function findChatEntryElementForJID(jid)
     return blockedChat;
 }
 
-function getModuleFinder()
-{
-    if (window.mR) return window.mR;
-
-    window.mR = new moduleRaid();
-
-    return window.mR;
-}
-
 function nodeToElement(node)
 {
     if (!node.tag) 
@@ -137,16 +128,7 @@ function getCurrentChatPanel()
 
 function isChatBlocked(jid)
 {
-    var user = jid.split("@")[0].split(":")[0];
-
-    for (jid in blockedChats)
-    {
-        var possibleLid = blockedChats[jid].accountLid ? blockedChats[jid].accountLid.toString() : "";
-        if (jid.split("@")[0].split(":")[0] == user || possibleLid.split("@")[0].split(":")[0] == user)
-            return true;
-    }
-
-    return false;
+    return blockedChats.has(normalizeJID(String(jid)));
 }
 
 //
@@ -263,11 +245,11 @@ var LID_COUNTERPART_CACHE_MAX = 500;
 function liveLidCounterparts(jid)
 {
     if (!isUserJid(jid)) return [];
-    var deps = liveChatLookupDeps();
-    if (!deps) return [];
     var normalized = normalizeJID(String(jid));
     var cached = lidCounterpartCache.get(normalized);
     if (cached && Date.now() - cached.at < LID_COUNTERPART_TTL_MS) return cached.value;
+    var deps = liveChatLookupDeps();
+    if (!deps) return [];
     var value = lookupCandidateJids(jid, { lidUtils: deps.lidUtils, createWid: deps.createWid, lidPnMap: null }).filter(function(c) { return c != normalized; });
     if (lidCounterpartCache.size >= LID_COUNTERPART_CACHE_MAX) lidCounterpartCache.clear();
     lidCounterpartCache.set(normalized, { value: value, at: Date.now() });
@@ -322,10 +304,6 @@ async function getChatByJID(jid, messageId)
         if (data.data) chat = data.data;
         else chat = data.chat;
     }
-    else
-    {
-        chat = chats[jid];
-    }
 
     return chat;
 }
@@ -360,13 +338,11 @@ function normalizeJID(jid)
 
 const arrayBufferToBase64 = (buffer) =>
 {
-    var binary = '';
-    var bytes = new Uint8Array(buffer);
-    var len = bytes.byteLength;
-    for (var i = 0; i < len; i++)
-    {
-        binary += String.fromCharCode(bytes[i]);
-    }
+    const bytes = new Uint8Array(buffer);
+    if (bytes.toBase64) return bytes.toBase64();
+    let binary = "";
+    for (let i = 0; i < bytes.length; i += 32768)
+        binary += String.fromCharCode(...bytes.subarray(i, i + 32768));
     return btoa(binary);
 }
 
@@ -670,75 +646,3 @@ function findExport(exportName, nameHint)
 
     return null;
 }
-
-//
-// IndexedDB helper. It lives here (not in its own file) so it is always loaded before interception.js.
-//
-// Self-healing IndexedDB opener (page world). Never deletes data.
-//
-// openDatabaseHealing({ indexedDB, name, upgrade, isHealthy, onOpen, onClose, log })
-//   1. Opens `name` WITHOUT a version, so any existing version works (2, 3 with or without the stores, higher).
-//      A database that does not exist yet is created at v1 and `upgrade(db, txn, 0)` builds the whole schema.
-//   2. If `isHealthy(db)` is false (a store is missing), closes and reopens at db.version + 1 and runs
-//      `upgrade(db, txn, oldVersion)`. `upgrade` must create only what is missing (guard with contains()).
-//   3. Installs `onversionchange` (close, so another tab or an old connection never blocks an upgrade)
-//      and re-opens afterwards (unless `reopenOnVersionChange: false`, for lazy openers). `onOpen(db)` is called for every usable connection, `onClose(db)` when it is released.
-// Resolves with the open connection, rejects when the open fails.
-function openDatabaseHealing(options)
-{
-    var idb = options.indexedDB;
-    var log = options.log || function() {};
-    var healAttempts = 0;
-
-    function request(version)
-    {
-        return new Promise(function(resolve, reject)
-        {
-            var req = version == null ? idb.open(options.name) : idb.open(options.name, version);
-            req.onupgradeneeded = function(event)
-            {
-                options.upgrade(req.result, req.transaction, event.oldVersion || 0);
-            };
-            req.onblocked = function()
-            {
-                // Another connection still holds an older version. It will get versionchange and close;
-                // this request then continues by itself.
-                log("WhatsIncognito: database '" + options.name + "' upgrade is waiting for other connections to close");
-            };
-            req.onerror = function() { reject(req.error); };
-            req.onsuccess = function() { resolve(req.result); };
-        });
-    }
-
-    function attach(db)
-    {
-        db.onversionchange = function()
-        {
-            try { db.close(); } catch (e) {}
-            if (options.onClose) options.onClose(db);
-            // Re-open once whoever is upgrading is done. Errors are not fatal: the next page load opens it again.
-            if (options.reopenOnVersionChange !== false)
-            {
-                openDatabaseHealing(options).catch(function(e) { log("WhatsIncognito: reopening '" + options.name + "' failed", e); });
-            }
-        };
-        db.onclose = function() { if (options.onClose) options.onClose(db); };
-        if (options.onOpen) options.onOpen(db);
-        return db;
-    }
-
-    return request(null).then(function(db)
-    {
-        var healthy = true;
-        try { healthy = options.isHealthy(db); } catch (e) { healthy = false; }
-        if (healthy || healAttempts++ > 0)
-        {
-            return attach(db);
-        }
-        var nextVersion = db.version + 1;
-        db.close();
-        log("WhatsIncognito: healing database '" + options.name + "' (v" + db.version + " -> v" + nextVersion + ")");
-        return request(nextVersion).then(attach);
-    });
-}
-

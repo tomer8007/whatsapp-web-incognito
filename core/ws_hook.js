@@ -1,10 +1,19 @@
 // wsHook - WebSocket Interception
 // based on https://github.com/skepticfx/wshook
 
-var wsHook = {};
-
 (function() 
 {
+	const hookKey = Symbol.for("WAIncognito.wsHook");
+	const _WS = window.WebSocket;
+	const installedHook = _WS[hookKey];
+	if (installedHook)
+	{
+		// Recover the shared reference if the wrapper survived but the page global did not.
+		window.wsHook = installedHook;
+		return;
+	}
+
+	const wsHook = {};
 	var before = wsHook.before = function(data, url) 
 	{
 		return data;
@@ -19,10 +28,8 @@ var wsHook = {};
 		wsHook.after = after;
 	}
 
-	var _WS = WebSocket; // save the original constructor
-
 	// hook it
-	WebSocket = function(url, protocols) 
+	const hookedWebSocket = function(url, protocols)
 	{
 		var WSObject;
 		this.url = url;
@@ -33,21 +40,17 @@ var wsHook = {};
 		WSObject = new _WS(url, protocols);
 
 		var _send = WSObject.send;
-		var _wsobject = this;
-		wsHook._send = WSObject.send = function(data) 
+		wsHook._send = WSObject.send = function(data)
 		{
-			//data = wsHook.before(data, WSObject.url) || data;
-			new wsHook.before(data, WSObject.url).then(function (newData)
+			if (wsHook.before === before) return _send.call(WSObject, data);
+			wsHook.before(data, WSObject.url).then(function(newData)
 			{
-				// TODO: there could be an error "WebSocket is already in CLOSING or CLOSED state."
-				if (newData != null)
-					_send.apply(WSObject, [newData]);
-				
-			}).catch(function(e)
+				if (newData != null) _send.call(WSObject, newData);
+			}, function(error)
 			{
-				console.error(e);
-				_send.apply(WSObject, [data]);  
-			});
+				console.error(error);
+				_send.call(WSObject, data);
+			}).catch(console.error);
 		}
 
 		// Events needs to be proxied and bubbled down.
@@ -64,50 +67,49 @@ var wsHook = {};
 				return;
 			}
 		
+			if (wsHook.after === after) return onmessageFunction.call(WSObject, event);
 			wsHook.after(new MutableMessageEvent(event), this.url).then(function(modifiedEvent)
 			{
-				if (modifiedEvent != null)
-					onmessageFunction.apply(this, [modifiedEvent]);
-				
-			}).catch(function(e)
+				if (modifiedEvent != null) onmessageFunction.call(WSObject, modifiedEvent);
+			}, function(error)
 			{
-				console.error(e);
-				onmessageFunction.apply(this, [event]);
-			});
-			
-			//e = new MessageEvent(e.type, e);
+				console.error(error);
+				onmessageFunction.call(WSObject, event);
+			}).catch(console.error);
 		});
 
 		return WSObject;
-	}
-	// preserve the native WebSocket interface: instanceof, prototype and readyState constants
-	WebSocket.prototype = _WS.prototype;
-	WebSocket.CONNECTING = _WS.CONNECTING;
-	WebSocket.OPEN = _WS.OPEN;
-	WebSocket.CLOSING = _WS.CLOSING;
-	WebSocket.CLOSED = _WS.CLOSED;
-})();
+	};
+	// Preserve the native WebSocket interface for callers and readyState checks.
+	hookedWebSocket.prototype = _WS.prototype;
+	hookedWebSocket.CONNECTING = _WS.CONNECTING;
+	hookedWebSocket.OPEN = _WS.OPEN;
+	hookedWebSocket.CLOSING = _WS.CLOSING;
+	hookedWebSocket.CLOSED = _WS.CLOSED;
+	Object.defineProperty(hookedWebSocket, hookKey, { value: wsHook });
+	window.WebSocket = hookedWebSocket;
+	window.wsHook = wsHook;
 
-// Mutable MessageEvent.
-// Subclasses MessageEvent and makes data, origin and other MessageEvent properites mutatble.
-function MutableMessageEvent(o) 
-{
-	this.bubbles = o.bubbles || false;
-	this.cancelBubble = o.cancelBubble || false;
-	this.cancelable = o.cancelable || false;
-	this.currentTarget = o.currentTarget || null;
-	this.data = o.data || null;
-	this.defaultPrevented = o.defaultPrevented || false;
-	this.eventPhase = o.eventPhase || 0;
-	this.lastEventId = o.lastEventId || "";
-	this.origin = o.origin || "";
-	this.path = o.path || new Array(0);
-	this.ports = o.parts || new Array(0);
-	this.returnValue = o.returnValue || true;
-	this.source = o.source || null;
-	this.srcElement = o.srcElement || null;
-	this.target = o.target || null;
-	this.timeStamp = o.timeStamp || null;
-	this.type = o.type || "message";
-	this.__proto__ = o.__proto__ || MessageEvent.__proto__;
-}
+	// Copy the fields so interception can change the message data.
+	function MutableMessageEvent(o)
+	{
+		this.bubbles = o.bubbles || false;
+		this.cancelBubble = o.cancelBubble || false;
+		this.cancelable = o.cancelable || false;
+		this.currentTarget = o.currentTarget || null;
+		this.data = o.data || null;
+		this.defaultPrevented = o.defaultPrevented || false;
+		this.eventPhase = o.eventPhase || 0;
+		this.lastEventId = o.lastEventId || "";
+		this.origin = o.origin || "";
+		this.path = o.path || new Array(0);
+		this.ports = o.parts || new Array(0);
+		this.returnValue = o.returnValue || true;
+		this.source = o.source || null;
+		this.srcElement = o.srcElement || null;
+		this.target = o.target || null;
+		this.timeStamp = o.timeStamp || null;
+		this.type = o.type || "message";
+		this.__proto__ = o.__proto__ || MessageEvent.__proto__;
+	}
+})();
