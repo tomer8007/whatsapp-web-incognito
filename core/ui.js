@@ -1863,7 +1863,7 @@ function setOptionFromMenu(key, value)
 //
 // The small popup of the incognito icon: the quick switches, ending with a "More…" button that opens the full settings.
 //
-var QUICK_SETTINGS_KEYS = ["readConfirmationsHook", "onlineUpdatesHook", "typingUpdatesHook", "saveDeletedMsgs"];
+var QUICK_SETTINGS_KEYS = ["readConfirmationsHook", "hideStatusViews", "onlineUpdatesHook", "typingUpdatesHook", "saveDeletedMsgs"];
 var quickSettingsClose = null;
 
 // The icon keeps its pressed look (as WhatsApp's own nav items do) for as long as its popup is open

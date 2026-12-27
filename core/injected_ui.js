@@ -104,6 +104,7 @@ document.addEventListener('onOptionsUpdate', function (e)
     }
 
     if ('readConfirmationsHook' in options) readConfirmationsHookEnabled = options.readConfirmationsHook;
+    if ('hideStatusViews' in options) hideStatusViewsHookEnabled = options.hideStatusViews;
     if ('onlineUpdatesHook' in options) onlineUpdatesHookEnabled = options.onlineUpdatesHook;
     if ('typingUpdatesHook' in options) typingUpdatesHookEnabled = options.typingUpdatesHook;
     if ('safetyDelay' in options) safetyDelay = options.safetyDelay;
