@@ -456,7 +456,6 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
     var api = requireWhatsAppAPI();
     var loaded = await loadCandidateSignalSessions(storage, api, address);
     var lidAddress = loaded.sessions.length > 0 ? loaded.sessions[0].lidAddress : loaded.primaryAddress;
-    var sessionObject = loaded.sessions.length > 0 ? loaded.sessions[0].sessionObject : null;
 
     var version = (new Uint8Array(prekeyWhisperMessageBuffer))[0];
     var messageProto = prekeyWhisperMessageBuffer.slice(1, prekeyWhisperMessageBuffer.byteLength);
@@ -469,10 +468,6 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
     version = (new Uint8Array(prekeyMessage.message))[0];
     messageProto = prekeyMessage.message.slice(1, prekeyMessage.message.byteLength - 8);
     var whisperMessage = WhisperMessage.read(new Pbf(messageProto));
-
-    var chainKeyData = null;
-    var isNewSession = false;
-    var messageKeys = {};
 
     async function decryptWithChain(chainData, unusedKeys)
     {
@@ -512,64 +507,79 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
         return {key: keys[1], counter: -1};
     }
 
-    // decryptMsgFromSession
-    if (sessionObject)
+    // Collect all candidate sessions (both _pq and classic, plus rotated prevSessions)
+    var candidateSessions = [];
+    for (var i = 0; i < loaded.sessions.length; i++)
     {
-        // version 2
+        var sess = loaded.sessions[i].sessionObject;
+        if (!sess) continue;
+        candidateSessions.push(sess);
+        if (Array.isArray(sess.prevSessions))
+        {
+            for (var p = 0; p < sess.prevSessions.length; p++)
+            {
+                if (sess.prevSessions[p]) candidateSessions.push(sess.prevSessions[p]);
+            }
+        }
+    }
+
+    var lastException = null;
+
+    // 1. Try matching an existing recvChain across all candidate sessions (current + prevSessions)
+    for (var s = 0; s < candidateSessions.length; s++)
+    {
+        var sessionObject = candidateSessions[s];
         var recvChains = sessionObject.recvChains || [];
         var chainIndex = recvChains.findIndex((e => isEqualArray(e.ratchetPubKey, whisperMessage.ephemeralKey)));
         if (chainIndex != -1)
         {
             var currentChain = recvChains[chainIndex];
-            chainKeyData = {key: currentChain.chainKey, counter: currentChain.nextMsgIndex};
-            messageKeys = currentChain.unusedMsgKeys;
-        }
-        else
-        {
-            // Peer re-established a new Signal session (pkmsg) while an older session is still stored,
-            // or advanced the DH ratchet on the existing session. Try new X3DH session first, then DH ratchet.
-            isNewSession = true;
             try
             {
-                var newSessionChain = await deriveNewSessionChain();
-                return await decryptWithChain(newSessionChain, {});
+                return await decryptWithChain({key: currentChain.chainKey, counter: currentChain.nextMsgIndex}, currentChain.unusedMsgKeys);
             }
-            catch (x3dhException)
+            catch (chainException)
             {
-                if (sessionObject.rootKey && sessionObject.sendChain && sessionObject.sendChain.ratchetKey)
-                {
-                    var ratchetChain = await MultiDevice.calculateNewChainKey(
-                        sessionObject.rootKey,
-                        whisperMessage.ephemeralKey,
-                        sessionObject.sendChain.ratchetKey.privateKey
-                    );
-                    return await decryptWithChain(ratchetChain, {});
-                }
-                console.warn("Could not find receiver chain or establish new X3DH session for " + lidAddress.toString());
-                throw x3dhException;
+                lastException = chainException;
             }
         }
     }
-    else
-    {
-        // new session, see decryptPkMsgWithNewSession, // initiateSessionIncoming
-        isNewSession = true;
-        chainKeyData = await deriveNewSessionChain();
-    }
 
+    // 2. Try establishing a fresh X3DH session from the PreKeyWhisperMessage
     try
     {
-        var plaintext = await decryptWithChain(chainKeyData, messageKeys);
-        return plaintext;
+        var newSessionChain = await deriveNewSessionChain();
+        return await decryptWithChain(newSessionChain, {});
     }
-    catch (exception)
+    catch (x3dhException)
     {
-        console.error("E2E plaintext decryption failed at signalDecryptPrekeyWhisperMessage. is new session: " + isNewSession);
-        console.error("session address: " + lidAddress);
-        waDebugBreak();
-        throw exception;
+        lastException = x3dhException;
     }
-        
+
+    // 3. Fall back to advancing the DH ratchet on any candidate session
+    for (var r = 0; r < candidateSessions.length; r++)
+    {
+        var candidate = candidateSessions[r];
+        if (!candidate.rootKey || !candidate.sendChain || !candidate.sendChain.ratchetKey) continue;
+        try
+        {
+            var ratchetChain = await MultiDevice.calculateNewChainKey(
+                candidate.rootKey,
+                whisperMessage.ephemeralKey,
+                candidate.sendChain.ratchetKey.privateKey
+            );
+            return await decryptWithChain(ratchetChain, {});
+        }
+        catch (ratchetException)
+        {
+            lastException = ratchetException;
+        }
+    }
+
+    console.error("E2E plaintext decryption failed at signalDecryptPrekeyWhisperMessage. candidate sessions: " + candidateSessions.length);
+    console.error("session address: " + lidAddress);
+    waDebugBreak();
+    throw lastException || new Error("Could not decrypt pkmsg for " + lidAddress);
 }
 
 MultiDevice.signalDecryptSenderKeyMessage = async function(senderKeyMessageBuffer, storage, groupId, address, keyDistributionMessage)
