@@ -4,6 +4,7 @@
 
 // Global enforcing variables
 var readConfirmationsHookEnabled = true;
+var hideStatusViewsHookEnabled = true;
 var onlineUpdatesHookEnabled = false;
 var typingUpdatesHookEnabled = false;
 var saveDeletedMsgsHookEnabled = false;

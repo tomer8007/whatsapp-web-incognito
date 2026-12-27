@@ -66,10 +66,16 @@ NodeHandler.isSentNodeAllowed = function (node)
     var jid = data.jid ? data.jid : data.to;
     if (jid) jid = normalizeJID(jid.toString());
 
-    // read receipts and typing can be overridden per contact (core/contact_rules.js). Online presence stays global.
-    var readBlocked = NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled);
+    var isStatusReceipt = (jid === STATUS_BROADCAST_JID);
+
+    // read receipts and typing can be overridden per contact (core/contact_rules.js). Status views and online presence stay global.
+    var readBlocked = isStatusReceipt
+        ? hideStatusViewsHookEnabled
+        : NodeHandler.isBlockedForContact(jid, "readReceipts", readConfirmationsHookEnabled);
     var typingBlocked = NodeHandler.isBlockedForContact(jid, "typing", typingUpdatesHookEnabled);
-    var explicitReadBlock = NodeHandler.isBlockedForContact(jid, "readReceipts", false);
+    var explicitReadBlock = isStatusReceipt
+        ? hideStatusViewsHookEnabled
+        : NodeHandler.isBlockedForContact(jid, "readReceipts", false);
 
     var shouldBlock = 
         (readBlocked && action === "read") ||
@@ -105,7 +111,8 @@ NodeHandler.isSentNodeAllowed = function (node)
                 {
                     // We do not allow sending this read receipt.
                     // invoke the callback and fake a failure response from server
-                    document.dispatchEvent(new CustomEvent('onReadConfirmationBlocked', { detail: jid }));
+                    if (!isStatusReceipt)
+                        document.dispatchEvent(new CustomEvent('onReadConfirmationBlocked', { detail: jid }));
 
                     // TODO: Is the unsent message problem due to blocking read-self?
                     // why there are read receipts we need to block after sending a message to a lot of people?

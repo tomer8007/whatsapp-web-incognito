@@ -44,6 +44,7 @@ var SETTINGS_CATEGORIES = [
       sections: [
         { titleKey: "sec.traces", items: [
             { type: "toggle", key: "readConfirmationsHook", icon: "check" },
+            { type: "toggle", key: "hideStatusViews", icon: "eyeOff" },
             { type: "toggle", key: "onlineUpdatesHook", icon: "eyeOff" },
             { type: "toggle", key: "typingUpdatesHook", icon: "type" },
         ] },

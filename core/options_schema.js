@@ -9,6 +9,7 @@ var OPTIONS_SCHEMA = [
     { key: "onlineUpdatesHook", type: "bool", default: false },
     { key: "typingUpdatesHook", type: "bool", default: false },
     { key: "readConfirmationsHook", type: "bool", default: true },
+    { key: "hideStatusViews", type: "bool", default: true },
     { key: "showReadWarning", type: "bool", default: true },
     { key: "safetyDelay", type: "number", default: 0 },
     { key: "saveDeletedMsgs", type: "bool", default: true },
