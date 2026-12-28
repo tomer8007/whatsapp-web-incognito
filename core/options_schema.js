@@ -20,7 +20,6 @@ var OPTIONS_SCHEMA = [
     { key: "toastOnEdit", type: "bool", default: false },
 
     { key: "saveEdits", type: "bool", default: true },
-    { key: "deleteForEveryoneAnyTime", type: "bool", default: false },
     { key: "keepDisappearing", type: "bool", default: false },
     { key: "saveDeletedStatus", type: "bool", default: false },
 
