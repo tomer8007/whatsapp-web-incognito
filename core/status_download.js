@@ -114,7 +114,7 @@ function determineIfNodeIsStatus(node)
     if (node.nodeName == "IMG")
     {
         // get the element 12 levels up
-        var parent = node.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement;
+        var parent = node.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement;
         if (parent?.getAttribute("data-animate-status-viewer") != null)
         {
             isNodeStatus = true;
@@ -123,7 +123,7 @@ function determineIfNodeIsStatus(node)
     else if (node.nodeName == "VIDEO")
     {
         // get the element 8 levels up
-        var parent = node.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement.parentElement;
+        var parent = node.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement?.parentElement;
         if (parent?.getAttribute("data-testid") == "status-video")
         {
             isNodeStatus = true;
@@ -135,24 +135,14 @@ function determineIfNodeIsStatus(node)
 
 function destroyOldButton(src) 
 {
-    var buttons = document.getElementsByClassName("download-button-incognito");
+    var buttons = Array.from(document.getElementsByClassName("download-button-incognito"));
     // loop through buttons
     for (var i = 0; i < buttons.length; i++) 
     {
-        // if the button's src matches the src of the img
-        if (buttons[i].id == src) 
+        // remove if the button's src matches the img src, or (for stream URLs) if it's a fail notice button
+        if (buttons[i].id == src || (src?.includes("stream") && buttons[i].id == "status-download-fail-button")) 
         {
-            // remove the button
             buttons[i].remove();
-        }
-        // special case: stream url's are handled wierdly, if the input contains "stream" destroy all buttons with 
-        // "" as their src
-        if (src.includes("stream"))
-        {
-            if(buttons[i].id == "status-download-fail-button")
-            {
-                buttons[i].remove();
-            }
         }
     }
 }
