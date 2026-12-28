@@ -85,7 +85,7 @@ NodeHandler.isSentNodeAllowed = function (node)
 
         (onlineUpdatesHookEnabled && action === "presence" && data["type"] === "available") ||
         (typingBlocked && action == "presence" && data["type"] == "composing") ||
-        (typingBlocked && action == "chatstate" && node.content[0].tag == "composing");
+        (typingBlocked && action == "chatstate" && node.content?.[0]?.tag == "composing");
 
     if (shouldBlock)
     {
@@ -194,7 +194,7 @@ NodeHandler.onOutgoingMessageNode = async function (messageNode)
             console.error("WhatsIncognito: Allowing WA packet due to exception:");
             console.error(exception);
             console.error(exception.stack);
-            return [true, messageNode]
+            return messageNode;
         }
     }
 

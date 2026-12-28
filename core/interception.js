@@ -657,7 +657,7 @@ async function decryptE2EMessagesFromNode(node)
     // decrypt the signal message
     try
     {
-        return MultiDevice.decryptE2EMessagesFromMessageNode(node);
+        return await MultiDevice.decryptE2EMessagesFromMessageNode(node);
     }
     catch (exception)
     {
