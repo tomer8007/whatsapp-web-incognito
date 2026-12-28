@@ -94,13 +94,17 @@ fn viewer_window(
     #[cfg(target_os = "linux")]
     let related = features.opener().webview.clone();
 
+    eprintln!("[wai] opening viewer window ({label}): {url}");
+
     let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
         .title("WhatsApp viewer")
         .inner_size(900.0, 700.0)
         .window_features(features)
+        .user_agent(ua::desktop_ua())
         // The viewer renders untrusted bytes WhatsApp just handed us. It gets no
         // injection, no capability (the capability names window "main" only), and it
-        // may only stay inside blob:/data:. Real web links go to the OS browser.
+        // may only stay inside blob:/data: or WhatsApp's hosted viewer. Real web links
+        // go to the OS browser; WhatsApp infrastructure links are dropped silently.
         .on_navigation(|u| {
             if url_policy::is_in_app_viewer(u.as_str())
                 || url_policy::is_whatsapp_web_viewer(u.as_str())
@@ -108,10 +112,15 @@ fn viewer_window(
                 return true;
             }
             if url_policy::is_openable_external(u.as_str()) {
-                open_external(u.as_str());
+                if url_policy::is_whatsapp_infrastructure(u.as_str()) {
+                    eprintln!("[wai] ignoring WhatsApp infrastructure link in viewer: {u}");
+                } else {
+                    open_external(u.as_str());
+                }
             }
             false
         })
+        .on_download(download)
         .on_new_window(|_, _| NewWindowResponse::Deny);
 
     #[cfg(target_os = "linux")]
