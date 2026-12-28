@@ -469,14 +469,14 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
     messageProto = prekeyMessage.message.slice(1, prekeyMessage.message.byteLength - 8);
     var whisperMessage = WhisperMessage.read(new Pbf(messageProto));
 
-    async function decryptWithChain(chainData, unusedKeys)
+    async function decryptWithChain(whisperMessage, chainData, unusedKeys)
     {
         var messageKey = await MultiDevice.signalGetMessageKey(chainData.key, chainData.counter, whisperMessage.counter, unusedKeys);
         var keys = await libsignal.HKDF.deriveSecrets(messageKey, new ArrayBuffer(32), "WhisperMessageKeys");
         return await libsignal.crypto.decrypt(keys[0], toArrayBuffer(whisperMessage.ciphertext), keys[2].slice(0, 16));
     }
 
-    async function deriveNewSessionChain()
+    async function deriveNewSessionChain(prekeyMessage, whisperMessage, ourIdentityKey, ourEphemeralKey, ourSignedKey)
     {
         if (!ourIdentityKey || !ourSignedKey || !prekeyMessage.baseKey || !prekeyMessage.identityKey)
             throw new Error("Missing X3DH keys for new session decryption");
@@ -536,7 +536,7 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
             var currentChain = recvChains[chainIndex];
             try
             {
-                return await decryptWithChain({key: currentChain.chainKey, counter: currentChain.nextMsgIndex}, currentChain.unusedMsgKeys);
+                return await decryptWithChain(whisperMessage, {key: currentChain.chainKey, counter: currentChain.nextMsgIndex}, currentChain.unusedMsgKeys);
             }
             catch (chainException)
             {
@@ -548,8 +548,8 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
     // 2. Try establishing a fresh X3DH session from the PreKeyWhisperMessage
     try
     {
-        var newSessionChain = await deriveNewSessionChain();
-        return await decryptWithChain(newSessionChain, {});
+        var newSessionChain = await deriveNewSessionChain(prekeyMessage, whisperMessage, ourIdentityKey, ourEphemeralKey, ourSignedKey);
+        return await decryptWithChain(whisperMessage, newSessionChain, {});
     }
     catch (x3dhException)
     {
@@ -568,7 +568,7 @@ MultiDevice.signalDecryptPrekeyWhisperMessage = async function(prekeyWhisperMess
                 whisperMessage.ephemeralKey,
                 candidate.sendChain.ratchetKey.privateKey
             );
-            return await decryptWithChain(ratchetChain, {});
+            return await decryptWithChain(whisperMessage, ratchetChain, {});
         }
         catch (ratchetException)
         {
