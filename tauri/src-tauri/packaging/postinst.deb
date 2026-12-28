@@ -1,0 +1,63 @@
+#!/bin/sh
+set -e
+
+# Configure the WAIncognito APT repository for updates (deb822).
+#
+# This is the Tauri counterpart of app/packaging/linux/postinst. Differences:
+#   - Tauri installs the binary in /usr/bin and resources under /usr/lib/<product>,
+#     not under /opt/<product>; both layouts are probed so an upgrade from the
+#     Electron package keeps working.
+#   - There is no chrome-sandbox to chmod: the Tauri shell uses the system
+#     WebKitGTK, so the Chromium SUID helper does not exist.
+
+SOURCES_DIR="/etc/apt/sources.list.d"
+SOURCES_FILE="$SOURCES_DIR/waincognito.sources"
+LEGACY_FILE="$SOURCES_DIR/waincognito.list"
+KEYRINGS_DIR="/etc/apt/keyrings"
+TARGET_KEYRING="$KEYRINGS_DIR/waincognito.gpg"
+
+if [ -d "$SOURCES_DIR" ]; then
+    rm -f "$LEGACY_FILE"
+
+    KEYRING_FOUND=0
+    for _candidate in \
+        "/usr/lib/waincognito/waincognito.gpg" \
+        "/usr/lib/waincognito/resources/waincognito.gpg" \
+        "/opt/waincognito/waincognito.gpg" \
+        "/opt/waincognito/resources/waincognito.gpg" \
+        "/opt/Whatsapp Incognito/waincognito.gpg" \
+        "/opt/Whatsapp Incognito/resources/waincognito.gpg" \
+        "$TARGET_KEYRING"; do
+        if [ -f "$_candidate" ]; then
+            mkdir -p "$KEYRINGS_DIR"
+            if [ "$_candidate" != "$TARGET_KEYRING" ]; then
+                cp "$_candidate" "$TARGET_KEYRING"
+            fi
+            chmod 644 "$TARGET_KEYRING"
+            KEYRING_FOUND=1
+            break
+        fi
+    done
+
+    if [ "$KEYRING_FOUND" -eq 1 ]; then
+        cat << 'EOF' > "$SOURCES_FILE"
+Types: deb
+URIs: https://moodynooby.github.io/whatsapp-web-incognito/apt/
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Signed-By: /etc/apt/keyrings/waincognito.gpg
+EOF
+    else
+        cat << 'EOF' > "$SOURCES_FILE"
+Types: deb
+URIs: https://moodynooby.github.io/whatsapp-web-incognito/apt/
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Trusted: yes
+EOF
+    fi
+
+    chmod 644 "$SOURCES_FILE"
+fi

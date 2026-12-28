@@ -1,0 +1,3 @@
+[submodule "ext"]
+	path = ext
+	url = https://github.com/moodynooby/whatsapp-web-incognito-firefox.git

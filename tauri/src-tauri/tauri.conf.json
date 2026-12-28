@@ -1,0 +1,69 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "waincognito",
+  "version": "../../package.json",
+  "identifier": "com.wa-incognito.app",
+  "build": {
+    "frontendDist": "frontend",
+    "beforeBuildCommand": {
+      "script": "node scripts/build.mjs --target=tauri",
+      "cwd": "../.."
+    }
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null,
+      "capabilities": ["main-remote", "viewer-local"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm", "appimage", "nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ],
+    "category": "SocialNetworking",
+    "publisher": "manas",
+    "homepage": "https://github.com/moodynooby/whatsapp-web-incognito",
+    "license": "GPL-3.0",
+    "shortDescription": "Be invisible on WhatsApp Web",
+    "longDescription": "Disables read receipts and presence updates on WhatsApp Web.",
+    "resources": {
+      "../../app/packaging/linux/waincognito.gpg": "waincognito.gpg",
+      "../../app/packaging/linux/waincognito.asc": "waincognito.asc"
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "libayatana-appindicator3-1",
+          "libpipewire-0.3-0"
+        ],
+        "desktopTemplate": "packaging/waincognito.desktop",
+        "postInstallScript": "packaging/postinst.deb",
+        "postRemoveScript": "packaging/postrm.deb"
+      },
+      "rpm": {
+        "depends": [
+          "webkit2gtk4.1",
+          "gtk3",
+          "libayatana-appindicator-gtk3",
+          "pipewire-libs"
+        ],
+        "desktopTemplate": "packaging/waincognito.desktop",
+        "postInstallScript": "packaging/postinst.rpm",
+        "postRemoveScript": "packaging/postrm.rpm"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

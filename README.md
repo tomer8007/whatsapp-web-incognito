@@ -2,6 +2,8 @@
 This is the source code of a browser extension that disables read receipts and presence updates on WhatsApp Web.
 You can find the original extension in the [Chrome Web Store](https://chrome.google.com/webstore/detail/waincognito/alhmbbnlcggfcjjfihglopfopcbigmil) and the Firefox add-on on [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/whatsapp-incognito/).
 
+> **Repo split:** The clean extension-only fork (Firefox & Chrome, zero desktop history) now lives at [moodynooby/whatsapp-web-incognito-firefox](https://github.com/moodynooby/whatsapp-web-incognito-firefox) and is mounted here as the `ext/` submodule. This repo keeps the full desktop (**Electron** stable + **Tauri** beta/experimental on all platforms) and Android GeckoView shells and history.
+
 
 ![image](https://user-images.githubusercontent.com/11458759/226142143-70a7bbbd-2f20-4b0d-9a19-ce2342edbae5.png)
 

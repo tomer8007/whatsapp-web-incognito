@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Whatsapp Incognito
+Comment={{comment}}
+Exec={{exec}} %U
+Terminal=false
+Type=Application
+Icon={{icon}}
+StartupWMClass=waincognito
+MimeType=x-scheme-handler/whatsapp;
+Categories=Network;

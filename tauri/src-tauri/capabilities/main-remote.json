@@ -1,0 +1,29 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "main-remote",
+  "description": "WhatsApp Web origin: only the WAIncognito app commands, no core or plugin permissions.",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["https://web.whatsapp.com/*"]
+  },
+  "permissions": [
+    "allow-set-prefs",
+    "allow-reset-prefs",
+    "allow-whitelist-get",
+    "allow-whitelist-set",
+    "allow-notes-get",
+    "allow-notes-set",
+    "allow-notes-delete",
+    "allow-notes-clear",
+    "allow-export-ephemeral-chat",
+    "allow-page-state",
+    "allow-report-failure",
+    "allow-log",
+    "allow-send-notification",
+    "allow-capture-start",
+    "allow-capture-stop",
+    "notification:allow-is-permission-granted",
+    "notification:allow-notify",
+    "notification:allow-request-permission"
+  ]
+}
