@@ -10,7 +10,7 @@ var EDIT_TRACKER_MAX_ENTRIES = 5000;
 
 // Wrappers that carry the real message in `.message`
 var MESSAGE_WRAPPER_KEYS = ["ephemeralMessage", "viewOnceMessage", "viewOnceMessageV2", "viewOnceMessageV2Extension",
-                            "documentWithCaptionMessage", "editedMessage"];
+                            "documentWithCaptionMessage", "editedMessage", "deviceSentMessage"];
 
 // Returns the innermost message, looking through ephemeral / view-once / document-with-caption wrappers.
 function unwrapMessage(message)
@@ -89,7 +89,14 @@ async function waitForBodyChange(readBody, before, poll)
 
 function isEditProtocolType(type)
 {
-    return type === PROTOCOL_MESSAGE_TYPE_MESSAGE_EDIT || type === "MESSAGE_EDIT";
+    return type === PROTOCOL_MESSAGE_TYPE_MESSAGE_EDIT || type === "MESSAGE_EDIT" ||
+           (type != null && typeof type === "object" && (type.value === PROTOCOL_MESSAGE_TYPE_MESSAGE_EDIT || type.name === "MESSAGE_EDIT"));
+}
+
+function isSecretEditType(type)
+{
+    return type === SECRET_ENC_TYPE_MESSAGE_EDIT || type === "MESSAGE_EDIT" ||
+           (type != null && typeof type === "object" && (type.value === SECRET_ENC_TYPE_MESSAGE_EDIT || type.name === "MESSAGE_EDIT"));
 }
 
 function createEditTracker(options)
@@ -141,7 +148,7 @@ function createEditTracker(options)
                     return { targetId: protocol.key.id, newText: extractText(protocol.editedMessage) };
 
                 var secret = message.secretEncryptedMessage;
-                if (secret && (secret.secretEncType === SECRET_ENC_TYPE_MESSAGE_EDIT || secret.secretEncType === "MESSAGE_EDIT") && secret.targetMessageKey && secret.targetMessageKey.id)
+                if (secret && isSecretEditType(secret.secretEncType) && secret.targetMessageKey && secret.targetMessageKey.id)
                     return { targetId: secret.targetMessageKey.id, newText: null };
             }
 
