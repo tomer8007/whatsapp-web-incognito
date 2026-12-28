@@ -85,6 +85,18 @@ runs exactly as a user close would.
   before the first WhatsApp request, cache high-water prune/clear, and screen capture
   (portal + PipeWire + `getDisplayMedia` polyfill).
 
+## Known limitation: calling on Linux `.deb` / distro builds
+
+Voice and video calling are **unsupported** in the Linux Tauri `.deb` (and `.rpm` /
+AppImage) packages because standard distro `libwebkit2gtk-4.1` builds (e.g. Ubuntu 26.04's
+`2.52.6`) are compiled without WebRTC (`typeof window.RTCPeerConnection === 'undefined'`),
+even though `enable_webrtc` and `enable_media_stream` are enabled in `window.rs`.
+When `RTCPeerConnection` is missing, the app shows a dismissible banner explaining this.
+
+Upstream WebKitGTK plans to enable the new `libwebrtc` backend by default in **2.56**.
+To test against GNOME Nightly (`org.gnome.Platform//master`), see
+`tauri/src-tauri/packaging/flatpak/` and `.github/workflows/flatpak-nightly.yml`.
+
 ## CI / workflows
 
 - CI: `.github/workflows/ci.yml` has a `tauri` job (Linux + Windows) that installs system

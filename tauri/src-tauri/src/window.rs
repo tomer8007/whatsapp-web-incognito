@@ -319,6 +319,8 @@ pub fn create_main(
                     // the live stores, or a reload silently reverts a pref the tray
                     // (or the page itself) changed after launch.
                     crate::ipc::push_all(window.app_handle());
+                    #[cfg(target_os = "linux")]
+                    warn_if_webrtc_missing(&window);
                 }
             }
         }
@@ -678,6 +680,75 @@ fn attach_close_behaviour(window: &WebviewWindow) {
             }
         }
     });
+}
+
+#[cfg(target_os = "linux")]
+fn warn_if_webrtc_missing(window: &WebviewWindow) {
+    // Stock distro libwebkit2gtk-4.1 builds (prior to 2.56 enabling libwebrtc by default)
+    // compile out RTCPeerConnection even when enable_webrtc is true. Show a single
+    // dismissible banner only when the API is actually absent.
+    const SCRIPT: &str = r#"(function () {
+  if (typeof window.RTCPeerConnection === 'function') return;
+  if (document.getElementById('wai-webrtc-banner')) return;
+  try {
+    if (window.sessionStorage && window.sessionStorage.getItem('wai_webrtc_banner_dismissed') === '1') {
+      return;
+    }
+  } catch (e) {}
+  try {
+    console.warn('[wai] WebRTC (RTCPeerConnection) is unavailable in this system WebKitGTK build; voice/video calling is unsupported.');
+  } catch (e) {}
+  var root = document.body || document.documentElement;
+  if (!root) return;
+  var bar = document.createElement('div');
+  bar.id = 'wai-webrtc-banner';
+  bar.setAttribute('role', 'status');
+  bar.setAttribute('style', [
+    'position:fixed',
+    'left:16px',
+    'right:16px',
+    'bottom:16px',
+    'z-index:2147483646',
+    'display:flex',
+    'align-items:center',
+    'justify-content:space-between',
+    'gap:12px',
+    'padding:10px 14px',
+    'border-radius:8px',
+    'background:#1f2c33',
+    'color:#e9edef',
+    'border:1px solid #374045',
+    'font:13px/1.4 system-ui,-apple-system,sans-serif',
+    'box-shadow:0 4px 16px rgba(0,0,0,0.35)'
+  ].join(';'));
+  var text = document.createElement('span');
+  text.textContent = 'Voice/video calling is unsupported in this Linux .deb build — system WebKitGTK is compiled without WebRTC (expected in WebKitGTK 2.56+ or the GNOME Nightly Flatpak build).';
+  var close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '\u00d7';
+  close.setAttribute('aria-label', 'Dismiss');
+  close.setAttribute('style', [
+    'border:0',
+    'background:transparent',
+    'color:#aebac1',
+    'font-size:18px',
+    'line-height:1',
+    'cursor:pointer',
+    'padding:0 4px'
+  ].join(';'));
+  close.addEventListener('click', function () {
+    try {
+      if (window.sessionStorage) window.sessionStorage.setItem('wai_webrtc_banner_dismissed', '1');
+    } catch (e) {}
+    if (bar.parentNode) bar.parentNode.removeChild(bar);
+  });
+  bar.appendChild(text);
+  bar.appendChild(close);
+  root.appendChild(bar);
+})();"#;
+    if let Err(e) = window.eval(SCRIPT) {
+        eprintln!("[wai] failed to run WebRTC check script: {e}");
+    }
 }
 
 #[cfg(test)]
