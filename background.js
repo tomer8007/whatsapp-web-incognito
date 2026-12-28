@@ -7,9 +7,9 @@ if (typeof chrome !== 'undefined' && typeof browser === 'undefined') {
 
 if (
   typeof importScripts === 'function' &&
-  (typeof WAIJidUtils === 'undefined' || typeof WAISettingsSchema === 'undefined')
+  (typeof WAIJidUtils === 'undefined' || typeof WAISettingsSchema === 'undefined' || typeof defaultOptions === 'undefined' || typeof applyContactRule === 'undefined')
 ) {
-  importScripts('shared/jid_utils.js', 'shared/settings_schema.js');
+  importScripts('shared/jid_utils.js', 'shared/settings_schema.js', 'core/options_schema.js', 'core/contact_rules.js');
 }
 
 (function () {
@@ -23,8 +23,9 @@ if (
     ? chrome.tabs
     : ((typeof browser !== 'undefined' && browser.tabs) ? browser.tabs : null);
 
-  var SHARED_KEYS = WAISettingsSchema.allKeys('shared');
-  var SHARED_DEFAULTS = WAISettingsSchema.defaults('shared');
+  var UPSTREAM_DEFAULTS = (typeof defaultOptions === 'function') ? defaultOptions() : {};
+  var SHARED_KEYS = Array.from(new Set(WAISettingsSchema.allKeys('shared').concat(Object.keys(UPSTREAM_DEFAULTS))));
+  var SHARED_DEFAULTS = Object.assign({}, UPSTREAM_DEFAULTS, WAISettingsSchema.defaults('shared'));
 
   function resolveStoredOptions(storage) {
     var base = Object.assign({}, SHARED_DEFAULTS);
@@ -231,6 +232,37 @@ if (
       return true;
     }
 
+    if (messageEvent.name === 'getContactRules') {
+      storageGet(['contactRules']).then(function (storage) {
+        callback((storage && storage.contactRules) || {});
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'setContactRule') {
+      storageGet(['contactRules']).then(function (storage) {
+        var rules = (typeof applyContactRule === 'function')
+          ? applyContactRule((storage && storage.contactRules) || {}, messageEvent.jid, messageEvent.field, messageEvent.value)
+          : Object.assign({}, (storage && storage.contactRules) || {});
+        storageSet({ contactRules: rules }).then(function () {
+          callback(rules);
+        });
+      });
+      return true;
+    }
+
+    if (messageEvent.name === 'clearContactRules') {
+      storageGet(['contactRules']).then(function (storage) {
+        var rules = (typeof clearContactRules === 'function')
+          ? clearContactRules((storage && storage.contactRules) || {}, messageEvent.jids || [])
+          : {};
+        storageSet({ contactRules: rules }).then(function () {
+          callback(rules);
+        });
+      });
+      return true;
+    }
+
     return false;
   });
 
@@ -245,45 +277,8 @@ if (
     }
   } catch (e) {}
 
-  // Scheduled message outbox (HAG-64): only mark sent when a live tab explicitly acknowledges execution.
-  if (typeof chrome !== 'undefined' && chrome.alarms && chrome.alarms.create && tabsApi) {
-    try { chrome.alarms.create('scheduled-message-check', { periodInMinutes: 1 }); } catch (e) {}
-    chrome.alarms.onAlarm.addListener(function (alarm) {
-      if (!alarm || alarm.name !== 'scheduled-message-check') return;
-      storageGet(['scheduled_messages']).then(function (res) {
-        var queue = Array.isArray(res && res.scheduled_messages) ? res.scheduled_messages : [];
-        if (!queue.length) return;
-        var now = Date.now();
-        var due = queue.filter(function (q) { return q && q.status === 'pending' && q.scheduled_timestamp <= now; });
-        if (!due.length) return;
-
-        tabsApi.query({ url: 'https://web.whatsapp.com/*' }, function (tabs) {
-          if (!Array.isArray(tabs) || tabs.length === 0) return;
-          var targetTab = tabs.find(function (t) { return t && t.active; }) || tabs[0];
-          if (!targetTab || targetTab.id === undefined) return;
-
-          var pendingAck = due.length;
-          var changed = false;
-          due.forEach(function (item) {
-            try {
-              tabsApi.sendMessage(targetTab.id, { name: 'sendScheduled', item: item }, function (reply) {
-                var lastErr = runtimeApi && runtimeApi.lastError;
-                if (!lastErr && reply && reply.ok === true) {
-                  item.status = 'sent';
-                  item.sent_at = Date.now();
-                  changed = true;
-                }
-                pendingAck--;
-                if (pendingAck === 0 && changed) {
-                  storageSet({ scheduled_messages: queue });
-                }
-              });
-            } catch (e) {
-              pendingAck--;
-            }
-          });
-        });
-      });
-    });
-  }
+  // The scheduled-message outbox is not wired anywhere: the manifest does not grant
+  // "alarms", nothing enqueues messages, and no page script answers "sendScheduled".
+  // The pure queue lives in app/electron/scheduled_queue.js (and its Rust port) so a
+  // future wiring has a tested core; this background cannot send anything today.
 })();

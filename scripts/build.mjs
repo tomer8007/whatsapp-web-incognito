@@ -112,6 +112,19 @@ function collectFiles(manifest) {
     if (r.path) refs.add(r.path);
   }
 
+  // Include _locales when default_locale is declared so __MSG_*__ placeholders resolve
+  // in Chrome, Firefox (AMO), and GeckoView builds.
+  if (manifest.default_locale && existsSync(join(ROOT, '_locales'))) {
+    const walkLocales = (dir) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const abs = join(dir, e.name);
+        if (e.isDirectory()) walkLocales(abs);
+        else refs.add(relative(ROOT, abs));
+      }
+    };
+    walkLocales(join(ROOT, '_locales'));
+  }
+
   // The injection chain lives in web_accessible_resources today; assert it explicitly
   // so a manifest change upstream cannot silently drop part of the bundle.
   for (const f of [...MAIN_CRITICAL, ...MAIN_REST, ...DEFERRED, ...UI, ...CSS]) refs.add(f);
@@ -136,7 +149,13 @@ function copyInto(files, destDir) {
   for (const f of files) {
     const dest = join(destDir, f);
     mkdirSync(dirname(dest), { recursive: true });
-    cpSync(join(ROOT, f), dest);
+    // Force UMD vendor libraries (pako, pbf, sweetalert) to take their browser-global
+    // branch when injected into WhatsApp Web's page world where AMD `define` is present.
+    if (f.startsWith('lib/') && f.endsWith('.js') && isUmdBundle(f)) {
+      writeFileSync(dest, wrapUmd(readSource(join(ROOT, f))));
+    } else {
+      cpSync(join(ROOT, f), dest);
+    }
   }
 }
 
