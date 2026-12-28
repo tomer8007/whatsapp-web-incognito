@@ -1,6 +1,6 @@
 # Invisible mode for WhatsApp Web
-This is the source code of a chrome extension that disables read receipts and presence updates on WhatsApp Web.
-You can find the original extension in [Chrome Web Store](https://chrome.google.com/webstore/detail/waincognito/alhmbbnlcggfcjjfihglopfopcbigmil).
+This is the source code of a browser extension that disables read receipts and presence updates on WhatsApp Web.
+You can find the original extension in the [Chrome Web Store](https://chrome.google.com/webstore/detail/waincognito/alhmbbnlcggfcjjfihglopfopcbigmil) and the Firefox add-on on [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/whatsapp-incognito/).
 
 
 ![image](https://user-images.githubusercontent.com/11458759/226142143-70a7bbbd-2f20-4b0d-9a19-ce2342edbae5.png)
@@ -51,8 +51,8 @@ Other files inside the `core` folder deal with the infrastructure that makes the
 If you want to see what kind of messages WhatsApp is sending and receiving over WebSocket in real-time, you can type `WAdebugMode = true` in the javascript console. Incoming and outgoing payloads (after decryption) will be printed out.
 
 ## Other browsers support
-This is more experimental, but should work.
-If you want to use this extension in Firefox, you can load it using the developer page as explained in issue [#38](https://github.com/tomer8007/whatsapp-web-incognito/issues/38)
+Firefox is now available on [Firefox Add-ons (AMO)](https://addons.mozilla.org/en-US/firefox/addon/whatsapp-incognito/).
+You can also load it manually using the developer page as explained in issue [#38](https://github.com/tomer8007/whatsapp-web-incognito/issues/38).
 
 ## Privacy
 No data is ever transmitted to anywhere. Privacy policy [here](https://github.com/tomer8007/whatsapp-web-incognito/wiki/Chrome-Extension-Privacy-Policy).
