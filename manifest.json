@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
-  "name": "__MSG_extName__",
+  "name": "WAIncognito - Incognito for WhatsApp™",
   "short_name": "WAIncognito",
-  "description": "__MSG_extDescription__",
-  "default_locale": "en",
+  "description": "Be invisible on WhatsApp™ Web by controlling read receipts and presence updates",
+
   "permissions": [
     "storage",
     "declarativeNetRequest"
@@ -22,7 +22,6 @@
   },
   "action": {
     "default_icon": "images/icon_128_reshaped.png",
-    "default_title": "__MSG_extActionTitle__",
     "default_popup": "popup.html"
   },
   "browser_specific_settings": {
@@ -43,8 +42,6 @@
     "scripts": [
       "shared/jid_utils.js",
       "shared/settings_schema.js",
-      "core/options_schema.js",
-      "core/contact_rules.js",
       "background.js"
     ]
   },
@@ -73,23 +70,7 @@
         "shared/wai_page_bus.js",
         "shared/privacy_lock.js",
         "shared/settings_renderer.js",
-        "core/extension_guard.js",
         "core/ui_class_names.js",
-        "core/response_router.js",
-        "core/options_schema.js",
-        "core/contact_rules.js",
-        "core/i18n.js",
-        "core/i18n_strings.js",
-        "core/diagnostics.js",
-        "core/toast.js",
-        "core/modal.js",
-        "core/placement.js",
-        "core/errors.js",
-        "core/privacy_screen.js",
-        "core/receipt_scheduler.js",
-        "core/send_scheduler.js",
-        "core/settings_dialog.js",
-        "core/edit_chain.js",
         "core/ui.js",
         "lib/sweetalert.min.js",
         "core/status_download.js"
@@ -113,3 +94,4 @@
     }
   ]
 }
+

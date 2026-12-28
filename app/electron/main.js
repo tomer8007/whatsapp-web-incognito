@@ -286,16 +286,35 @@ const PARTITION = 'persist:wai';
 //
 // Add entries rather than editing logic — the lists are the whole configuration.
 
-// Host lists live in shared/request_policy.js so the Tauri content filter and this
-// session filter cannot drift. Add entries there, never here.
-const {
-  FIRST_PARTY_SUFFIXES,
-  TELEMETRY_HOSTS,
-  PUSH_HOSTS,
-  hostMatches,
-  isFirstParty,
-  classifyHost,
-} = require('../../shared/request_policy.js');
+// First-party infrastructure. Never matched by the telemetry list below. WhatsApp serves
+// media from mmg.whatsapp.net and pps.whatsapp.net, so a blanket "whatsapp" block would
+// break image and file previews; the safest rule is to allow the whole owned domain.
+const FIRST_PARTY_SUFFIXES = Object.freeze(['whatsapp.com', 'whatsapp.net']);
+
+const TELEMETRY_HOSTS = Object.freeze([
+  // Google analytics / ads / tag manager
+  'google-analytics.com', 'googletagmanager.com', 'analytics.google.com',
+  'googleadservices.com', 'doubleclick.net', 'app-measurement.com',
+  // Crash and error reporting
+  'sentry.io', 'crashlytics.com', 'bugsnag.com', 'newrelic.com', 'datadoghq.com',
+  'rollbar.com', 'raygun.io', 'airbrake.io',
+  // Product analytics and session replay
+  'amplitude.com', 'segment.io', 'segment.com', 'mixpanel.com', 'fullstory.com',
+  'mouseflow.com', 'logrocket.com', 'smartlook.com', 'clarity.ms', 'hotjar.com',
+  'intercom.io', 'intercomcdn.com', 'heap.io', 'heap-analytics.com', 'kissmetrics.io',
+  'matomo.cloud', 'piwik.pro', 'chartbeat.com', 'parsely.com',
+  // Attribution and push
+  'appsflyer.com', 'adjust.com', 'branch.io', 'onesignal.com',
+  // Social embeds (WhatsApp link previews)
+  'facebook.net',
+]);
+
+// Web push + the service-worker endpoints. Blocking these removes a whole class of
+// background wakeups (no push registration, no service worker, no background sync).
+const PUSH_HOSTS = Object.freeze([
+  'push.whatsapp.com', 'push.whatsapp.net',
+  'fcm.googleapis.com', 'firebaseinstallations.googleapis.com',
+]);
 
 // §8.5 explicitly asks for a flag here: a blocked service worker can stop desktop
 // notifications working, and that must be a one-line revert, not a debugging session.
@@ -383,6 +402,16 @@ function hostOf(url) {
   try { return new URL(String(url)).hostname.toLowerCase(); } catch (e) { return ''; }
 }
 
+/** rule is an exact host or a `*.suffix` pattern; both also match their subdomains. */
+function hostMatches(host, rule) {
+  const bare = rule.startsWith('*.') ? rule.slice(2) : rule;
+  return host === bare || host.endsWith(`.${bare}`);
+}
+
+function isFirstParty(host) {
+  return FIRST_PARTY_SUFFIXES.some((s) => hostMatches(host, s));
+}
+
 function isServiceWorkerRequest(details) {
   let pathname;
   try { pathname = new URL(details.url).pathname.toLowerCase(); } catch (e) { return false; }
@@ -412,7 +441,10 @@ function classifyRequest(details) {
   const host = hostOf(url);
   if (!host) return null;
 
-  return classifyHost(host);   // push -> first-party -> telemetry, in that order
+  if (PUSH_HOSTS.some((h) => hostMatches(host, h))) return 'push';   // (3)
+  if (isFirstParty(host)) return null;                                // (4)
+  if (TELEMETRY_HOSTS.some((h) => hostMatches(host, h))) return 'telemetry';   // (5)
+  return null;
 }
 
 // ---------------------------------------------------------------- build artifacts

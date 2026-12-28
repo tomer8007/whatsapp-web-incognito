@@ -24,7 +24,7 @@ import {
 import { join, dirname, resolve, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
-import { MAIN_CRITICAL, MAIN_REST, DEFERRED, UI, CSS, IMAGE_ASSETS, DESKTOP_UA } from './bundle-defs.mjs';
+import { MAIN_CRITICAL, MAIN_REST, DEFERRED, UI, CSS, IMAGE_ASSETS } from './bundle-defs.mjs';
 
 const require = createRequire(import.meta.url);
 const WAISettingsSchema = require('../shared/settings_schema.js');
@@ -32,8 +32,6 @@ const WAISettingsSchema = require('../shared/settings_schema.js');
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = join(ROOT, 'dist');
 const EBUILD = join(ROOT, 'app', '.build');
-const TAURI_BUILD = join(ROOT, 'tauri', 'src-tauri', 'build-artifacts');
-const TAURI_GEN = join(ROOT, 'tauri', 'src-tauri', 'gen');
 
 const argv = process.argv.slice(2);
 const flag = (n) => argv.includes(`--${n}`);
@@ -114,19 +112,6 @@ function collectFiles(manifest) {
     if (r.path) refs.add(r.path);
   }
 
-  // Include _locales when default_locale is declared so __MSG_*__ placeholders resolve
-  // in Chrome, Firefox (AMO), and GeckoView builds.
-  if (manifest.default_locale && existsSync(join(ROOT, '_locales'))) {
-    const walkLocales = (dir) => {
-      for (const e of readdirSync(dir, { withFileTypes: true })) {
-        const abs = join(dir, e.name);
-        if (e.isDirectory()) walkLocales(abs);
-        else refs.add(relative(ROOT, abs));
-      }
-    };
-    walkLocales(join(ROOT, '_locales'));
-  }
-
   // The injection chain lives in web_accessible_resources today; assert it explicitly
   // so a manifest change upstream cannot silently drop part of the bundle.
   for (const f of [...MAIN_CRITICAL, ...MAIN_REST, ...DEFERRED, ...UI, ...CSS]) refs.add(f);
@@ -151,13 +136,7 @@ function copyInto(files, destDir) {
   for (const f of files) {
     const dest = join(destDir, f);
     mkdirSync(dirname(dest), { recursive: true });
-    // Force UMD vendor libraries (pako, pbf, sweetalert) to take their browser-global
-    // branch when injected into WhatsApp Web's page world where AMD `define` is present.
-    if (f.startsWith('lib/') && f.endsWith('.js') && isUmdBundle(f)) {
-      writeFileSync(dest, wrapUmd(readSource(join(ROOT, f))));
-    } else {
-      cpSync(join(ROOT, f), dest);
-    }
+    cpSync(join(ROOT, f), dest);
   }
 }
 
@@ -325,11 +304,11 @@ function buildGeckoView(manifest, files) {
 
 // ---------------------------------------------------------------- electron target
 
-function buildElectron(manifest, files, outDir = EBUILD, label = 'electron') {
-  assertFilesExist([...MAIN_CRITICAL, ...MAIN_REST, ...DEFERRED, ...UI, ...CSS], label);
+function buildElectron(manifest, files) {
+  assertFilesExist([...MAIN_CRITICAL, ...MAIN_REST, ...DEFERRED, ...UI, ...CSS], 'electron');
 
-  rmSync(outDir, { recursive: true, force: true });
-  mkdirSync(outDir, { recursive: true });
+  rmSync(EBUILD, { recursive: true, force: true });
+  mkdirSync(EBUILD, { recursive: true });
 
   // The three (or four, with --lazy) bundles are SEPARATE FILES and are injected as
   // separate webFrame.executeJavaScript calls. C3/A1: collapsing main and ui into one
@@ -341,11 +320,11 @@ function buildElectron(manifest, files, outDir = EBUILD, label = 'electron') {
   const ui = banner(UI);
   const deferred = banner(DEFERRED);
 
-  writeFileSync(join(outDir, 'critical.js'), critical);
-  writeFileSync(join(outDir, 'main-rest.js'), rest);
-  writeFileSync(join(outDir, 'ui.js'), ui);
-  writeFileSync(join(outDir, 'deferred.js'), deferred);
-  writeFileSync(join(outDir, 'styles.js'), cssInjector(CSS));
+  writeFileSync(join(EBUILD, 'critical.js'), critical);
+  writeFileSync(join(EBUILD, 'main-rest.js'), rest);
+  writeFileSync(join(EBUILD, 'ui.js'), ui);
+  writeFileSync(join(EBUILD, 'deferred.js'), deferred);
+  writeFileSync(join(EBUILD, 'styles.js'), cssInjector(CSS));
 
   // C4: images inline as data: URIs. A missing one is a silently broken menu icon, so
   // this throws rather than degrading.
@@ -364,7 +343,7 @@ function buildElectron(manifest, files, outDir = EBUILD, label = 'electron') {
       missingAssets.join('\n  ')
     );
   }
-  writeFileSync(join(outDir, 'assets.json'), JSON.stringify(assets, null, 2));
+  writeFileSync(join(EBUILD, 'assets.json'), JSON.stringify(assets, null, 2));
 
   // Page-world shim. The build-time literals are substituted here so the page can
   // answer getOptions synchronously (C4 — a round-trip to the main process would race
@@ -387,15 +366,15 @@ function buildElectron(manifest, files, outDir = EBUILD, label = 'electron') {
   if (left.length) {
     throw new Error(`electron: unsubstituted build placeholder(s) in shim.js: ${left.join(', ')}`);
   }
-  writeFileSync(join(outDir, 'shim.js'), shimOut);
+  writeFileSync(join(EBUILD, 'shim.js'), shimOut);
 
   // Socket liveness tracker for the shim (injected by the preload as a separate
   // artifact, before the shim runs).
-  writeFileSync(join(outDir, 'socket-tracker.js'), readSource(join(ROOT, 'app', 'electron', 'socket_tracker.js')));
+  writeFileSync(join(EBUILD, 'socket-tracker.js'), readSource(join(ROOT, 'app', 'electron', 'socket_tracker.js')));
 
   // Ship the manifest-derived file list so CI can build an explicit allowlist instead
   // of `mv !(release|.github)`, which would leak app/ and scripts/ into the zip.
-  writeFileSync(join(outDir, 'ext-files.json'), `${JSON.stringify(files, null, 2)}\n`);
+  writeFileSync(join(EBUILD, 'ext-files.json'), `${JSON.stringify(files, null, 2)}\n`);
 
   const meta = {
     version: pkg.version,
@@ -412,11 +391,11 @@ function buildElectron(manifest, files, outDir = EBUILD, label = 'electron') {
     },
     whatsapp: 'https://web.whatsapp.com/',
   };
-  writeFileSync(join(outDir, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
+  writeFileSync(join(EBUILD, 'meta.json'), `${JSON.stringify(meta, null, 2)}\n`);
 
   const b = meta.bytes;
   const total = b.critical + b.rest + b.ui + b.deferred;
-  console.log(`  ${label.padEnd(10)} ${relative(ROOT, outDir)}  (${human(dirSize(outDir))})`);
+  console.log(`  electron   ${relative(ROOT, EBUILD)}  (${human(dirSize(EBUILD))})`);
   console.log(`              critical ${human(b.critical)}  rest ${human(b.rest)}  ui ${human(b.ui)}  deferred ${human(b.deferred)}  = ${human(total)}`);
   if (!flag('lazy')) {
     // With --lazy, only `critical` loads at document_start; rest+ui+deferred are pulled
@@ -428,56 +407,6 @@ function buildElectron(manifest, files, outDir = EBUILD, label = 'electron') {
       `(${deferredShare.toFixed(1)}% of the JS payload) past document_start`
     );
   }
-}
-
-/**
- * Tauri target: the same canonical bundles the Electron shell injects, emitted where
- * `tauri/src-tauri/artifacts.rs` can `include_str!` them, plus the generated JSON the
- * Rust side treats as the single source of truth for prefs and the UA policy.
- *
- * Deliberately built on top of buildElectron rather than forked: the injection payload
- * is the product, and two builders would drift silently.
- */
-function buildTauri(manifest, files) {
-  buildElectron(manifest, files, TAURI_BUILD, 'tauri');
-
-  // Page hooks that Electron reads from app/electron/page-hooks at runtime. The Tauri
-  // shell has no preload directory to read from, so they are compile-time artifacts.
-  for (const hook of ['native-ws.js', 'diagnostics.js']) {
-    cpSync(join(ROOT, 'app', 'electron', 'page-hooks', hook), join(TAURI_BUILD, hook));
-  }
-  cpSync(join(ROOT, 'images', 'icon_128_blue.png'), join(TAURI_BUILD, 'icon-128.png'));
-
-  mkdirSync(TAURI_GEN, { recursive: true });
-
-  // The floor lives in app/electron/user-agent.js today. Read it instead of copying the
-  // number, so a raised floor cannot leave the Tauri target silently permissive.
-  const { MIN_CHROMIUM_MAJOR } = require('../app/electron/user-agent.js');
-  writeFileSync(join(TAURI_GEN, 'ua.json'), `${JSON.stringify({
-    desktopUA: DESKTOP_UA,
-    minChromiumMajor: MIN_CHROMIUM_MAJOR,
-  }, null, 2)}\n`);
-
-  // The shell validates every write, so the bounds and choices must come from the same
-  // schema the page renders, not from a second hand-maintained table.
-  writeFileSync(join(TAURI_GEN, 'settings-schema.json'), `${JSON.stringify({
-    groups: WAISettingsSchema.GROUPS,
-    specs: WAISettingsSchema.specsFor('all'),
-    defaults: WAISettingsSchema.defaults('all'),
-    sharedDefaults: WAISettingsSchema.defaults('shared'),
-    numericRanges: WAISettingsSchema.numericRanges('all'),
-    quickToggles: WAISettingsSchema.quickToggles().map((s) => s.key),
-  }, null, 2)}\n`);
-
-  // Same lists the Electron session filter uses, from shared/request_policy.js.
-  const RequestPolicy = require('../shared/request_policy.js');
-  writeFileSync(join(TAURI_GEN, 'blocked-hosts.json'), `${JSON.stringify({
-    telemetryHosts: RequestPolicy.TELEMETRY_HOSTS,
-    pushHosts: RequestPolicy.PUSH_HOSTS,
-    firstPartySuffixes: RequestPolicy.FIRST_PARTY_SUFFIXES,
-  }, null, 2)}\n`);
-
-  console.log(`  tauri-gen  ${relative(ROOT, TAURI_GEN)}  (ua.json, settings-schema.json, blocked-hosts.json)`);
 }
 
 function extname(p) {
@@ -495,8 +424,6 @@ const files = collectFiles(manifest);
 if (flag('clean')) {
   rmSync(DIST, { recursive: true, force: true });
   rmSync(EBUILD, { recursive: true, force: true });
-  rmSync(TAURI_BUILD, { recursive: true, force: true });
-  rmSync(TAURI_GEN, { recursive: true, force: true });
   rmSync(join(ROOT, 'app', 'android', 'app', 'src', 'main', 'assets', 'waincognito'), { recursive: true, force: true });
   console.log('removed dist/, app/.build/, and android assets');
   process.exit(0);
@@ -515,8 +442,7 @@ for (const t of targets) {
   else if (t === 'chrome') buildChrome(manifest, files);
   else if (t === 'electron') buildElectron(manifest, files);
   else if (t === 'geckoview') buildGeckoView(manifest, files);
-  else if (t === 'tauri') buildTauri(manifest, files);
-  else throw new Error(`Unknown target "${t}". Use firefox, chrome, electron, geckoview, android, tauri, or extension.`);
+  else throw new Error(`Unknown target "${t}". Use firefox, chrome, electron, geckoview, android, or extension.`);
 }
 
 console.log('\nLoad unpacked:  Chrome -> dist/extension/chrome    Firefox -> dist/extension/firefox');

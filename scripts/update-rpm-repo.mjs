@@ -261,7 +261,6 @@ const repoFileContent = isSigned
 name=WAIncognito Repository
 baseurl=${repoBaseUrl}/
 enabled=1
-metadata_expire=6h
 gpgcheck=1
 repo_gpgcheck=1
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-waincognito
@@ -271,7 +270,6 @@ gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-waincognito
 name=WAIncognito Repository
 baseurl=${repoBaseUrl}/
 enabled=1
-metadata_expire=6h
 gpgcheck=0
 repo_gpgcheck=0
 `;

@@ -6,15 +6,14 @@ Short by design. This file records what is **not obvious from reading the code**
 
 ## 1. Shape of the thing
 
-One canonical codebase produces shipped targets from shared definitions under `shared/` and `manifest.json`:
+One canonical codebase produces five targets from shared definitions under `shared/` and `manifest.json`:
 
 | Target | Output | Built by |
 |---|---|---|
 | Chrome MV3 extension | `dist/extension/chrome` | `scripts/build.mjs --target=chrome` |
 | Firefox MV3 extension | `dist/extension/firefox` | `scripts/build.mjs --target=firefox` |
 | Android GeckoView extension | `app/android/app/src/main/assets/waincognito` | `scripts/build.mjs --target=geckoview` |
-| Tauri desktop app (primary) | `tauri/src-tauri/build-artifacts/` + `tauri/src-tauri/gen/` (Rust app in `tauri/src-tauri/`) | `scripts/build.mjs --target=tauri` / `pnpm run build:tauri` |
-| Electron desktop app (deprecated, reference) | `app/.build/` → `release/` | `scripts/build.mjs --target=electron` |
+| Electron desktop app | `app/.build/` → `release/` | `scripts/build.mjs --target=electron` |
 
 Shared UMD modules under `shared/` are the single source of truth across Electron (Node main/preload + Chromium page bundles), extensions (service worker / background + popup + content scripts), Android GeckoView, and build/verification scripts:
 
