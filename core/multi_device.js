@@ -92,7 +92,7 @@ MultiDevice.decryptNoisePacket = async function(payload, isIncoming = true)
         var counterIndex = await MultiDevice.getGoodCounterIndexForDecryption(frame, isIncoming);
         var counter = isIncoming ? MultiDevice.readCounters[counterIndex]++ : MultiDevice.writeCounters[counterIndex]++;
         
-        var frameInfo = {frame: frame, counter: counter};
+        var frameInfo = {frame: frame, counter: counter, counterIndex: counterIndex};
 
         frames.push(frameInfo);
     }
@@ -126,12 +126,16 @@ MultiDevice.decryptNoisePacket = async function(payload, isIncoming = true)
         if (exception.name.includes("OperationError"))
         {
             // reverse the counter, in case this is another socket
-            if (isIncoming) MultiDevice.readCounter--;
-            else MultiDevice.writeCounter--;
+            var failedFrame = frames[i];
+            var countersArray = isIncoming ? MultiDevice.readCounters : MultiDevice.writeCounters;
+            if (failedFrame && failedFrame.counterIndex != null && countersArray[failedFrame.counterIndex] != null)
+            {
+                countersArray[failedFrame.counterIndex]--;
+            }
 
-            var counter = isIncoming ? MultiDevice.readCounter : MultiDevice.writeCounter;
+            var failedCounter = failedFrame ? failedFrame.counter : undefined;
 
-            throw ("Couldn't decrypt Noise packet: wrong counter (" + counter + ") in decryption, isIncoming: " + isIncoming);
+            throw ("Couldn't decrypt Noise packet: wrong counter (" + failedCounter + ") in decryption, isIncoming: " + isIncoming);
         }
         else
         {
@@ -268,7 +272,11 @@ MultiDevice.decryptE2EMessagesFromMessageNode = async function(messageNode)
         // unpad the message
         if (message == null) continue; 
         message = new Uint8Array(message);
-        message = new Uint8Array(message.buffer, message.byteOffset, message.length - message[message.length - 1]);
+        var padLength = message.length > 0 ? message[message.length - 1] : 0;
+        if (padLength > 0 && padLength <= message.length)
+        {
+            message = new Uint8Array(message.buffer, message.byteOffset, message.length - padLength);
+        }
     
         var decryptedMessage = Message.read(new Pbf(message));
         decryptedMessages.push(decryptedMessage);
@@ -731,7 +739,7 @@ MultiDevice.getGoodCounterIndexForDecryption = async function(currentFrame, isIn
         if (api && api.Communication.socket)
         {
             var counter = isIncoming ? api.Communication.socket.$7 : api.Communication.socket.$8;
-            if (MultiDevice.testFrameDecryption(counter, key, currentFrame))
+            if (await MultiDevice.testFrameDecryption(counter, key, currentFrame))
             {
                 // add this counter
                 if (isIncoming) 
@@ -850,7 +858,7 @@ MultiDevice.looksLikeHandshakePacket = function(payload)
         if (MultiDevice.readKey != null)
         {
             MultiDevice.prevReadKey = MultiDevice.readKey;
-            MultiDevice.prevWriteKey = MultiDevice.prevWriteKey;
+            MultiDevice.prevWriteKey = MultiDevice.writeKey;
         }
 
         // reset the counters on a new connection to avoid weird stuff
