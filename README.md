@@ -103,8 +103,6 @@ pnpm check           # build + package + verify + test, no GUI  <- what CI runs
 > in the Linux Tauri `.deb` / `.rpm` / AppImage builds because standard distro
 > `libwebkit2gtk-4.1` packages ship without WebRTC (`RTCPeerConnection`).
 > Upstream WebKitGTK plans to enable `libwebrtc` by default in **2.56**.
-> An experimental GNOME Nightly Flatpak workflow is available in
-> [`.github/workflows/flatpak-nightly.yml`](.github/workflows/flatpak-nightly.yml).
 
 `build` only ever wrote *unpacked* directories, so `package:ext` is what turns them into
 the zips you actually install or submit. It packages what is already in `dist/extension/`

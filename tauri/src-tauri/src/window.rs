@@ -722,7 +722,7 @@ fn warn_if_webrtc_missing(window: &WebviewWindow) {
     'box-shadow:0 4px 16px rgba(0,0,0,0.35)'
   ].join(';'));
   var text = document.createElement('span');
-  text.textContent = 'Voice/video calling is unsupported in this Linux .deb build — system WebKitGTK is compiled without WebRTC (expected in WebKitGTK 2.56+ or the GNOME Nightly Flatpak build).';
+  text.textContent = 'Voice/video calling is unsupported in this Linux .deb build — system WebKitGTK is compiled without WebRTC (expected in WebKitGTK 2.56+).';
   var close = document.createElement('button');
   close.type = 'button';
   close.textContent = '\u00d7';

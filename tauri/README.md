@@ -94,8 +94,6 @@ even though `enable_webrtc` and `enable_media_stream` are enabled in `window.rs`
 When `RTCPeerConnection` is missing, the app shows a dismissible banner explaining this.
 
 Upstream WebKitGTK plans to enable the new `libwebrtc` backend by default in **2.56**.
-To test against GNOME Nightly (`org.gnome.Platform//master`), see
-`tauri/src-tauri/packaging/flatpak/` and `.github/workflows/flatpak-nightly.yml`.
 
 ## CI / workflows
 
