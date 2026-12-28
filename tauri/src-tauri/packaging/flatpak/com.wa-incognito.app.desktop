@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Whatsapp Incognito
+Comment=Be invisible on WhatsApp Web
+Exec=waincognito %U
+Terminal=false
+Type=Application
+Icon=com.wa-incognito.app
+StartupWMClass=waincognito
+MimeType=x-scheme-handler/whatsapp;
+Categories=Network;InstantMessaging;

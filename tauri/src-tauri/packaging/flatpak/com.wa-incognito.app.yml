@@ -1,0 +1,48 @@
+app-id: com.wa-incognito.app
+runtime: org.gnome.Platform
+runtime-version: master
+sdk: org.gnome.Sdk
+command: waincognito
+rename-icon: com.wa-incognito.app
+rename-desktop-file: com.wa-incognito.app.desktop
+
+finish-args:
+  # Networking (WhatsApp Web + WebRTC ICE/STUN/TURN)
+  - --share=network
+  # Display & shared memory
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # Audio (PulseAudio / PipeWire-pulse)
+  - --socket=pulseaudio
+  # GPU acceleration + webcam / microphone devices
+  - --device=all
+  # Downloads
+  - --filesystem=xdg-download
+  # System tray (StatusNotifierWatcher), notifications, and screen-share portal
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.portal.Desktop
+
+modules:
+  - name: waincognito
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 waincognito /app/bin/waincognito
+      - install -Dm644 com.wa-incognito.app.desktop /app/share/applications/com.wa-incognito.app.desktop
+      - install -Dm644 com.wa-incognito.app.metainfo.xml /app/share/metainfo/com.wa-incognito.app.metainfo.xml
+      - install -Dm644 icons/32x32.png /app/share/icons/hicolor/32x32/apps/com.wa-incognito.app.png
+      - install -Dm644 icons/64x64.png /app/share/icons/hicolor/64x64/apps/com.wa-incognito.app.png
+      - install -Dm644 icons/128x128.png /app/share/icons/hicolor/128x128/apps/com.wa-incognito.app.png
+      - install -Dm644 icons/128x128@2x.png /app/share/icons/hicolor/256x256/apps/com.wa-incognito.app.png
+    sources:
+      - type: file
+        path: ../../target/release/waincognito
+      - type: file
+        path: com.wa-incognito.app.desktop
+      - type: file
+        path: com.wa-incognito.app.metainfo.xml
+      - type: dir
+        path: ../../icons
+        dest: icons

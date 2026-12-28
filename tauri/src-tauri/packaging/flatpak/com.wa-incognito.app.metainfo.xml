@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.wa-incognito.app</id>
+  <name>Whatsapp Incognito</name>
+  <summary>Be invisible on WhatsApp Web</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <description>
+    <p>Disables read receipts and presence updates on WhatsApp Web. Packaged against GNOME Nightly (org.gnome.Platform//master) to test WebKitGTK 2.55+ WebRTC support.</p>
+  </description>
+  <launchable type="desktop-id">com.wa-incognito.app.desktop</launchable>
+  <url type="homepage">https://github.com/moodynooby/whatsapp-web-incognito</url>
+  <categories>
+    <category>Network</category>
+    <category>InstantMessaging</category>
+  </categories>
+</component>
