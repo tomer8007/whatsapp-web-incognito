@@ -26,7 +26,6 @@ async function injectScripts()
 	await injectScript('core/chat_menu_context.js');
 	await injectScript('core/status_bulk.js');
 	await injectScript('core/hidetag.js');
-	await injectScript('core/revoke_window.js');
 	await injectScript('core/ui_class_names.js');
 	await injectScript('core/injected_ui.js');
 	await injectScript('lib/velocity.min.js');
