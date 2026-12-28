@@ -62,7 +62,7 @@ test('every persisted key has a row, so no setting is unreachable', () => {
 
 test('the schema table is the single source of defaults, labels, groups, and types', () => {
   const schemaDefaults = WAISettingsSchema.defaults('all');
-  assert.strictEqual(SETTINGS.length, 15);
+  assert.strictEqual(SETTINGS.length, 28);
   for (const spec of SETTINGS) {
     assert.ok('default' in spec, `${spec.key} has no default`);
     assert.strictEqual(spec.default, schemaDefaults[spec.key], `${spec.key} default mismatch`);
@@ -73,17 +73,17 @@ test('the schema table is the single source of defaults, labels, groups, and typ
 });
 
 test('every group referenced by a spec is a declared group', () => {
-  const declared = new Set(['privacy', 'messages', 'timing', 'app']);
+  const declared = new Set(['privacy', 'messages', 'notifications', 'screen', 'utilities', 'timing', 'app']);
   for (const spec of SETTINGS) {
     assert.ok(declared.has(spec.group), `${spec.key} is in undeclared group "${spec.group}"`);
   }
 });
 
-test('the three quick toggles are the three privacy hooks, in leak-first order', () => {
+test('the quick toggles are the privacy hooks, in leak-first order', () => {
   // These are the rows the tray shows without opening anything, so the order is the order a
   // user cares about: the one that leaks identity first.
   assert.deepStrictEqual(quickToggles().map((s) => s.key), [
-    'readConfirmationsHook', 'onlineUpdatesHook', 'typingUpdatesHook',
+    'readConfirmationsHook', 'hideStatusViews', 'onlineUpdatesHook', 'typingUpdatesHook',
   ]);
 });
 

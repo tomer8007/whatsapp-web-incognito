@@ -13,10 +13,10 @@ test('defaults, allKeys, and specsFor stay consistent across scopes', () => {
   const shellKeys = WAISettingsSchema.allKeys('shell');
   const allKeys = WAISettingsSchema.allKeys('all');
 
-  assert.strictEqual(sharedKeys.length, 14);
+  assert.strictEqual(sharedKeys.length, 27);
   assert.strictEqual(shellKeys.length, 1);
   assert.strictEqual(shellKeys[0], 'autostart');
-  assert.strictEqual(allKeys.length, 15);
+  assert.strictEqual(allKeys.length, 28);
 
   const sharedDefaults = WAISettingsSchema.defaults('shared');
   const allDefaults = WAISettingsSchema.defaults('all');
@@ -25,7 +25,7 @@ test('defaults, allKeys, and specsFor stay consistent across scopes', () => {
   assert.strictEqual(allDefaults.autostart, false);
 
   const sharedSpecs = WAISettingsSchema.specsFor('shared');
-  assert.strictEqual(sharedSpecs.length, 14);
+  assert.strictEqual(sharedSpecs.length, 27);
   assert.ok(sharedSpecs.every((s) => s.scope === 'shared'));
 
   const groupIds = new Set(WAISettingsSchema.GROUPS.map((g) => g.id));

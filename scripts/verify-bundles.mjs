@@ -433,7 +433,7 @@ check('A-prefs', 'option defaults come from shared/settings_schema.js and reach 
   if (!haveBuild) return 'no build output';
   const expected = WAISettingsSchema.defaults('shared');
   const keys = Object.keys(expected);
-  if (keys.length !== 14) return `expected 14 shared option keys, schema yields ${keys.length}`;
+  if (keys.length !== 27) return `expected 27 shared option keys, schema yields ${keys.length}`;
 
   const bg = readSrc(join(ROOT, 'background.js'));
   if (!bg.includes('WAISettingsSchema') || !bg.includes('WAIJidUtils')) {
